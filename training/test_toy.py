@@ -227,6 +227,20 @@ def test_nothing_new_teaches_nothing():
     assert state["fast"].abs().max() == 0
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a graphics card")
+def test_replayed_rounds_teach_the_same():
+    """Lives start on scattered days, so some end and begin anew within the recorded rounds."""
+    from training.toy.train import train
+
+    def taught(record):
+        (net, curve), = train("brain", steps=256 * 20 * 8, lives=256, quiet=True, record=record)
+        return net, curve[-1]
+    (one, told), (two, again) = taught(False), taught(True)
+    assert told["drive"] == pytest.approx(again["drive"], rel=1e-3)
+    for a, b in zip(one.parameters(), two.parameters()):
+        assert torch.allclose(a, b, atol=2e-3)
+
+
 def test_cannot_choose_what_is_not_allowed():
     for net in (Brain(OBS, len(ACTIONS)), matched_plain(Brain(OBS, len(ACTIONS)))):
         _live(net, net.start(64, "cpu"), World(64, seed=4), 40)  # the world refuses an impossible choice

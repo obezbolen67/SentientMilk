@@ -88,6 +88,8 @@ class Brain(_Net):
         lasts = torch.cat([torch.logspace(math.log10(a), math.log10(b), UNITS) for a, b in map(HOLDS.get, REGIONS)])
         moves = 1.0 - torch.exp(-1.0 / (CYCLES * lasts))
         self.bias = nn.Parameter(torch.cat([torch.zeros(n), torch.log(moves / (1.0 - moves)), torch.zeros(n)]))
+        self.register_buffer("bursts", torch.tensor([0.0, 0.0, 1.0, 1.0, 0.0]))  # which are there at once
+        self.register_buffer("later", torch.tensor([-1.0, 0.0, 1.0]))
         self.register_buffer("on", torch.ones(2))  # receptors, fast connections: 0 trains without them
         self.receptors = nn.Parameter(0.3 * torch.randn(len(ACTS_ON), 2, k, r))
         self.fast_strength = nn.Parameter(0.05 * torch.randn(len(self.fast_units), len(self.fast_units)))
@@ -147,7 +149,7 @@ class Brain(_Net):
         # a burst is there at once; what is left of it clears by the hour
         clear = 1.0 - torch.exp(-hours[:, None] / self.clears)
         levels = s["levels"] + clear * (source + told - s["levels"])
-        burst = torch.maximum(levels, source * levels.new_tensor([0.0, 0.0, 1.0, 1.0, 0.0]))
+        burst = torch.maximum(levels, source * self.bursts)
         return burst.clamp(0.0, 1.0), {"good": good, "met": met, "tired": tired}
 
     def _news(self, s, levels, value, reward, hours):
@@ -195,8 +197,7 @@ class Brain(_Net):
         fast = fast.clamp(-LIMIT, LIMIT)
         worths = self.worth(valuing).view(-1, len(SPANS), self.actions)
         # how much later counts against now: serotonin's part is learned, and may be nothing
-        spans = torch.softmax(self.patience + self.tilt * (levels[:, 1:2] - 0.5) * 4.0
-                              * self.patience.new_tensor([-1.0, 0.0, 1.0]), 1)
+        spans = torch.softmax(self.patience + self.tilt * (levels[:, 1:2] - 0.5) * 4.0 * self.later, 1)
         weighed = (spans[:, :, None] * worths.detach()).sum(1)
         logits = self.choose(torch.cat([h[:, self.at_striatum], h[:, self.at_cingulate]], 1))
         logits = (logits + self.trust_worth.exp() * weighed).masked_fill(~allowed, -1e9)

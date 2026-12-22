@@ -10,6 +10,7 @@ import argparse
 import ctypes
 import json
 import os
+import socket
 import sys
 import time
 
@@ -39,6 +40,19 @@ def step_aside():
 torch.backends.cuda.matmul.allow_tf32 = True
 
 
+def alone():
+    """Wait until no other training has the graphics card: one after another is faster than several at once.
+    Keep what is returned: the turn lasts as long as it does."""
+    while True:
+        turn = socket.socket()
+        try:
+            turn.bind(("127.0.0.1", 47613))
+            return turn
+        except OSError:
+            turn.close()
+            time.sleep(1.0)
+
+
 def make(kind):
     """``brain``, ``plain``, or a brain trained without a part: ``brain-receptors``, ``brain-fast``, ``brain-both``."""
     brain = Brain(OBS, len(ACTIONS))
@@ -51,11 +65,12 @@ def make(kind):
 
 
 def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", mutual=True, rate=3e-3, quiet=False,
-          share=1.0, pause=None):
+          share=1.0, pause=None, record=True):
     """Train one network for each of ``seeds`` (or of the kinds, when ``kind`` is a list as long), all at once: the
     graphics card does one large job far faster than many small ones. ``steps`` and ``lives`` are for each.
-    ``share``: of the time it may keep the card busy. While a file named ``pause`` exists, it waits.
-    Returns [(network, curve)]."""
+    ``share``: of the time it may keep the card busy. While a file named ``pause`` exists, it waits; if "stop" is
+    written in it, it ends.
+    ``record``: let the card replay a recorded round. Returns [(network, curve)]."""
     assert max(seeds) < EXAM_SEEDS
     kinds, many = [kind] * len(seeds) if isinstance(kind, str) else list(kind), len(seeds)
     nets = []
@@ -70,37 +85,40 @@ def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", mutual=T
     reward, hours = torch.zeros(many * lives, device=device), torch.full((many * lives,), 0.25, device=device)
     fresh = torch.ones(many * lives, dtype=torch.bool, device=device)
     state = {k: v.expand(many, *v.shape).clone() for k, v in nets[0].start(lives, device).items()}
-    learner = torch.optim.Adam(own.values(), lr=rate, eps=1e-5)
+    on_card = torch.device(device).type == "cuda"
+    speed, free = torch.tensor(rate, device=device), torch.tensor(0.022, device=device)
+    learner = torch.optim.Adam(own.values(), lr=speed, eps=1e-5, capturable=on_card)
     rounds, spans = steps // (lives * WINDOW), torch.tensor(SPANS, device=device)
     # each guesser learns from other lives, so that they agree only on what is known
     hears = (torch.rand(many, lives, GUESSERS, device=device) < 0.6).float()
-    curves, started = [[] for _ in nets], time.time()
+    said = torch.zeros(5, many, device=device)
+    curves, started, graph = [[] for _ in nets], time.time(), None
 
-    def moment():
-        return think(own, given, state, *map(apart, (obs, reward, hours, fresh, world.allowed(), world.chart)))
+    def moment(state, *sensed):
+        return think(own, given, state, *map(apart, (*sensed, world.allowed(), world.chart)))
 
-    for turn in range(rounds):
-        begun, done_share = time.time(), turn / rounds
-        for group in learner.param_groups:
-            group["lr"] = rate * (1.0 - 0.9 * done_share)
-        state = {k: v.detach() for k, v in state.items()}
+    def window():
+        """One round: WINDOW moments of every life, then one step of learning. It starts from the tensors above and
+        leaves its end in the same ones, so that the graphics card can record it once and replay it."""
+        now, sensed, lived = state, (obs, reward, hours, fresh), world.held()
         rows, wrong, seen = [], 0.0, []
         for _ in range(WINDOW):
-            state, out = moment()
-            wrong = wrong + (((out.guesses - apart(obs)[:, :, None]) ** 2).mean(3) * hears
-                             * ~apart(fresh)[:, :, None]).mean((1, 2))
+            before = sensed
+            now, out = moment(now, *before)
+            wrong = wrong + (((out.guesses - apart(before[0])[:, :, None]) ** 2).mean(3) * hears
+                             * ~apart(before[3])[:, :, None]).mean((1, 2))
             logs = F.log_softmax(out.logits, 2)
-            action = torch.multinomial(logs.detach().exp().flatten(0, 1), 1, generator=world.dice)[:, 0]
-            obs, reward, hours, fresh, info = world.step(action)
+            luck = torch.rand(many * lives, len(ACTIONS), generator=world.dice, device=device).clamp_min(1e-20)
+            action = (logs.detach().flatten(0, 1) - torch.log(-torch.log(luck))).argmax(1)  # one drawn by its chance
+            *sensed, info = world.step(action)
             did = apart(action)
             rows.append((logs.gather(2, did[:, :, None])[:, :, 0], -(logs.exp() * logs.clamp_min(-20)).sum(2),
                          out.values, out.worths.gather(3, did[:, :, None, None].expand(-1, -1, len(SPANS), 1))[..., 0],
-                         apart(reward), apart(hours), apart(fresh)))
-            seen.append([apart(info[k]).float().mean(1) for k in ("drive", "talks", "liked")])
-        with torch.no_grad():
-            ahead = moment()[1].values
+                         *map(apart, sensed[1:])))
+            seen.append(torch.stack([apart(info[k]).float().mean(1) for k in ("drive", "talks", "liked")]))
         chosen, spread, values, worths, rewards, passed, ended = (torch.stack(x) for x in zip(*rows))
         with torch.no_grad():
+            ahead = moment(now, *sensed)[1].values
             keep = torch.exp(-passed[..., None] / spans)
             gain, after, gains = torch.zeros_like(ahead), ahead, torch.empty_like(values)
             for t in reversed(range(WINDOW)):
@@ -111,26 +129,47 @@ def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", mutual=T
                 gains[t], after = gain, values[t]
             returns, pull = gains + values, gains[..., CHOICE]
             pull = (pull - pull.mean((0, 2), keepdim=True)) / (pull.std((0, 2), keepdim=True) + 1e-5)
-        free = 0.02 * (1.0 - done_share) + 0.002
         off = [F.smooth_l1_loss(x, returns, reduction="none").mean((0, 2, 3)) for x in (values, worths)]
         loss = (-(chosen * pull).mean((0, 2)) - free * spread.mean((0, 2)) + 0.25 * sum(off) + wrong / WINDOW)
         learner.zero_grad()
         loss.sum().backward()
         # each network's own step is kept from being too large
-        size = torch.stack([p.grad.reshape(many, -1).pow(2).sum(1) for p in own.values() if p.grad is not None]).sum(0).sqrt()
-        for p in own.values():
-            if p.grad is not None:
-                p.grad *= (1.0 / (size + 1e-6)).clamp_max(1.0).view(-1, *[1] * (p.dim() - 1))
+        steps_of = [p for p in own.values() if p.grad is not None]
+        size = torch.stack([p.grad.reshape(many, -1).pow(2).sum(1) for p in steps_of]).sum(0).sqrt()
+        for p in steps_of:
+            p.grad *= (1.0 / (size + 1e-6)).clamp_max(1.0).view(-1, *[1] * (p.dim() - 1))
         learner.step()
+        with torch.no_grad():
+            said.copy_(torch.cat([torch.stack(seen).mean(0), torch.stack([spread.mean((0, 2)), wrong / WINDOW])]))
+            for old, new in zip((obs, reward, hours, fresh), sensed):
+                old.copy_(new)
+            for name, old in state.items():
+                old.copy_(now[name])
+            for name, old in lived.items():
+                old.copy_(getattr(world, name))
+                setattr(world, name, old)
+
+    for turn in range(rounds):
+        begun, done_share = time.time(), turn / rounds
+        speed.fill_(rate * (1.0 - 0.9 * done_share))
+        free.fill_(0.02 * (1.0 - done_share) + 0.002)
+        # Handing the card each small job took the processor ten times as long as the card took to do them
+        if record and on_card and turn == 2:
+            graph = torch.cuda.CUDAGraph()
+            graph.register_generator_state(world.dice)
+            with torch.cuda.graph(graph):
+                window()
+        graph.replay() if graph else window()
         if share < 1.0:
-            if device == "cuda":
+            if on_card:
                 torch.cuda.synchronize()
             time.sleep((time.time() - begun) * (1.0 / share - 1.0))
         while pause and os.path.exists(pause):
+            if open(pause).read().strip() == "stop":
+                raise SystemExit("asked to stop")
             time.sleep(2.0)
         if turn % max(1, rounds // 40) == 0 or turn == rounds - 1:
-            near, talks, liked = (torch.stack(x).mean(0).tolist() for x in zip(*seen))
-            loose, missed = spread.mean((0, 2)).tolist(), (wrong / WINDOW).tolist()
+            near, talks, liked, loose, missed = said.tolist()
             for i, curve in enumerate(curves):
                 curve.append({"steps": (turn + 1) * lives * WINDOW, "drive": near[i],
                               "liked": liked[i] / max(talks[i], 1e-6), "free": loose[i], "wrong": missed[i],
@@ -158,10 +197,11 @@ if __name__ == "__main__":
     ask.add_argument("--rate", type=float, default=3e-3)
     ask.add_argument("--share", type=float, default=1.0,
                      help="of the time the graphics card may be busy; below 1 it also lets other programs go first")
-    ask.add_argument("--pause", help="wait while this file exists")
+    ask.add_argument("--pause", help="wait while this file exists; end if it says stop")
     ask.add_argument("--no-mutual", action="store_true")
     ask.add_argument("--out", required=True, help="a folder: one file for each network, named by its kind and seed")
     told = ask.parse_args()
+    turn = alone()  # noqa: F841  held until the end
     if told.share < 1.0:
         step_aside()
     names = told.kind * len(told.seeds) if len(told.kind) == 1 else told.kind

@@ -41,8 +41,18 @@ class World:
         self.changes, self.change_day, self.character = changes, change_day, character
         self.strange = strange
         self.dice = torch.Generator(self.device).manual_seed(seed)
-        self._hours, self._effort = (torch.tensor(x, device=self.device) for x in (HOURS, EFFORT))
+        self._hours, self._effort, self._not_energy = (
+            torch.tensor(x, device=self.device) for x in (HOURS, EFFORT, (1.0, 1.0, 0.0)))
+        self._middle = {k: torch.tensor(v, device=self.device) for k, v in {**MIDDLE, **(character or {})}.items()}
         self.reset()
+
+    def held(self):
+        """What changes from step to step, by name."""
+        return {k: v for k, v in vars(self).items() if torch.is_tensor(v) and k[0] != "_"}
+
+    def _recorded(self):
+        """True while the graphics card records a round to replay (see train): nothing may then look at a value."""
+        return self.device.type == "cuda" and torch.cuda.is_current_stream_capturing()
 
     def _rand(self, *shape):
         return torch.rand(*(shape or (self.lives,)), generator=self.dice, device=self.device)
@@ -60,10 +70,9 @@ class World:
 
     def _character(self):
         if self.character is not None:
-            told = {**MIDDLE, **self.character}
-            return {k: torch.tensor(v, device=self.device).expand(self.lives, -1).clone() for k, v in told.items()}
-        some = {k: torch.tensor(v, device=self.device) for k, v in MIDDLE.items()}
-        rest = some["rest"] + 0.4 * (self._rand(self.lives, 3) - 0.5) * some["rest"].new_tensor([1.0, 1.0, 0.0])
+            return {k: v.expand(self.lives, -1).clone() for k, v in self._middle.items()}
+        some = self._middle
+        rest = some["rest"] + 0.4 * (self._rand(self.lives, 3) - 0.5) * self._not_energy
         bell = torch.randn(self.lives, len(CHEMICALS), generator=self.dice, device=self.device)
         return {"rest": rest, "weight": some["weight"] * (0.4 + 1.2 * self._rand(self.lives, 3)),
                 "drain": some["drain"] * (0.6 + 0.8 * self._rand(self.lives, 3)),
@@ -111,7 +120,7 @@ class World:
              self.progress / STEPS], 1), last, self.outcome[:, None], self.took[:, None]], 1)
 
     def step(self, action):
-        assert self.allowed().gather(1, action[:, None]).all(), "a choice that cannot be made"
+        assert self._recorded() or self.allowed().gather(1, action[:, None]).all(), "a choice that cannot be made"
         hours, effort = self._hours[action], self._effort[action]
         before, needs = drive(self.lacks()), self.needs.clone()
         talks, pleads = action < MANNERS, action == PLEAD
@@ -183,7 +192,7 @@ class World:
         self.like = torch.where(turns[:, None], other, self.like)
         self.changed = torch.where(turns, self.day, self.changed)
         done = self.day >= self.days
-        if done.any():
+        if self.device.type == "cuda" or done.any():  # the card is not made to wait for the answer
             for name, fresh in self._person().items():
                 old = getattr(self, name)
                 setattr(self, name, torch.where(done.view(-1, *[1] * (old.dim() - 1)), fresh, old))
