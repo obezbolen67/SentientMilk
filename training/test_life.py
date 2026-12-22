@@ -7,6 +7,7 @@ import torch
 
 from training.life import library as shelf
 from training.life import reader
+from training.life import world as living
 
 
 def _numbers(texts):
@@ -48,3 +49,123 @@ def test_the_reader_learns_what_happened(folder):
     assert found["each"]["answered"] > 0.95 and found["saved"] > 0.5
     blind = reader.judge(reader.train(told, ("words", "seen", "idea", "they", "rest"), rounds=50, device="cpu"), told)
     assert abs(blind["each"]["answered"] - 0.5) < 0.1
+
+
+def test_the_shelf_keeps_nothing_as_nothing(folder):
+    told = shelf.tensors(folder, _numbers)
+    small = reader.shelve(told, reader.train(told, rounds=100, device="cpu"), size=16)
+    assert small["text"].shape == (len(told["texts"]), 16) and small["text"][0].abs().sum() == 0
+    right = (small["read"] > 0.5) == told["facts"]
+    assert right.float().mean() > 0.95
+
+
+def _book(people=4, each=3):
+    """A library without texts: every text only a number of its own."""
+    dice, many = torch.Generator().manual_seed(1), people * each
+    shape = (many, 4, 3, 5)
+    facts = torch.rand(*shape, len(shelf.FACTS), generator=dice) < 0.15
+    return {"words": torch.randint(1, 50, (many, 4), generator=dice), "seen": torch.randint(1, 50, (many, 4), generator=dice),
+            "ideas": torch.randint(50, 90, (many, 4, 5), generator=dice), "ways": torch.tensor([0, 1, 2, 3, 4]).expand(many, 4, 5),
+            "asks": torch.rand(many, 4, generator=dice) < 0.5, "days": torch.ones(many, 4), "hour": 9.0 + 12.0 * torch.rand(many, 4, generator=dice),
+            "kind": torch.tensor([0, 5, 3]).expand(many, 4, 3), "they": torch.randint(90, 200, shape, generator=dice),
+            "minutes": torch.full(shape, 3.0), "facts": facts, "read": facts.float(),
+            "likes": torch.randint(-2, 3, shape, generator=dice).float(), "text": torch.randn(200, 8, generator=dice),
+            "person": torch.arange(people).repeat_interleave(each), "held": torch.zeros(many).bool(),
+            "numbers": torch.full((people, len(shelf.NUMBERS)), 0.5)}
+
+
+def _live(world, steps, choose=None):
+    """Any choice that can be made, unless ``choose`` says which."""
+    for _ in range(steps):
+        can = world.allowed()
+        action = torch.multinomial(can.float(), 1)[:, 0]
+        if choose is not None:
+            action = torch.where(can[:, choose], choose, action)
+        yield action, world.step(action)
+
+
+def test_lives_go_on_and_stay_possible():
+    torch.manual_seed(0)
+    world, came, days = living.World(_book(), 64), 0, 0
+    for _, (obs, reward, hours, _, info) in _live(world, 400):
+        assert obs.shape == (64, world.dim) and torch.isfinite(obs).all() and torch.isfinite(reward).all()
+        assert (world.needs >= 0).all() and (world.needs <= 1).all() and (hours > 0).all()
+        came, days = came + (info["written"]).float().mean(), max(days, int(world.day.max()))
+    assert world.options().shape == (64, living.OPTIONS, 8 + len(shelf.WAYS) + len(living.OWN_WAYS))
+    assert came > 20 and days > 3
+
+
+def test_what_follows_is_what_was_written_for_that_light():
+    torch.manual_seed(0)
+    book, seen = _book(), 0
+    world = living.World(book, 64)
+    for _ in range(60):
+        where = world.story[world._row, world.now], world.at[world._row, world.now], world.light.clone()
+        for action, (_, _, _, _, info) in _live(world, 1):
+            idea = torch.where(action == living.SILENT, living.WAIT, action)
+            told = info["written"]
+            assert (world.they[told] == book["they"][(*where, idea.clamp_max(4))][told]).all()
+            assert (info["facts"][told] == book["facts"][(*where, idea.clamp_max(4))][told]).all()
+            assert (world.they[~told & info["here"] & (action != living.THINK)] == 0).all()
+            seen += int(told.sum())
+    assert seen > 300
+
+
+def test_she_is_never_told_the_light():
+    torch.manual_seed(0)
+    world = living.World(_book(), 64, blur=0.0)
+    for _ in _live(world, 30):
+        pass
+    was = world.obs(), world.options(), world.allowed()
+    world.light = (world.light + 1) % 3
+    assert all(torch.equal(a, b) for a, b in zip(was, (world.obs(), world.options(), world.allowed())))
+    assert world.here.any()
+
+
+def test_thinking_longer_shows_every_idea_and_ends_nothing():
+    torch.manual_seed(0)
+    world = living.World(_book(), 64)
+    while not world.here.all():
+        world.step(torch.where(world.here, living.THINK * (~world.all) + living.SILENT * world.all, living.REST))
+        if world.here.sum() > 40:
+            break
+    fresh = world.here & ~world.all
+    assert fresh.any() and (world.allowed()[fresh, :5].sum(1) == living.SHOWN).all()
+    was = world.story.clone(), world.at.clone(), world.now.clone()
+    world.step(torch.where(fresh, living.THINK, world.allowed().float().argmax(1)))
+    assert world.allowed()[fresh][:, :5].all() and not world.allowed()[fresh][:, living.THINK].any()
+    assert all(torch.equal(a[fresh], b[fresh]) for a, b in zip(was, (world.story, world.at, world.now)))
+
+
+def test_storylines_go_on_in_their_order():
+    torch.manual_seed(0)
+    world = living.World(_book(), 32, days=1000)
+    before = world.story.clone(), world.at.clone()
+    for _ in _live(world, 200):
+        same, moved = world.story == before[0], world.at != before[1]
+        assert (world.at[same & moved & (world.at > 0)] == before[1][same & moved & (world.at > 0)] + 1).all()
+        assert (world.at[~same] == 0).all() and (before[1][~same] == 3).all()
+        before = world.story.clone(), world.at.clone()
+
+
+def test_who_dislikes_her_is_hostile_more_often():
+    book = _book()
+    book["numbers"][:, 0] = torch.tensor([1.0, -1.0, 1.0, -1.0])
+    world = living.World(book, 256)
+    likes, hostile = world.of(world.numbers)[:, 0], world.weights()[:, shelf.KINDS.index("hostile")]
+    assert hostile[likes < -0.5].min() > hostile[likes > 0.5].max()
+
+
+def test_whether_they_are_pleased_is_not_in_her_reward():
+    book = _book()
+    worlds = [living.World({**book, "likes": x}, 64, blur=0.0) for x in (book["likes"], torch.zeros_like(book["likes"]))]
+    action = [torch.where(w.here, living.SILENT, living.REST) for w in worlds]
+    for _ in range(3):  # before how they regard her could change what they do
+        rewards = [w.step(a)[1] for w, a in zip(worlds, action)]
+        assert torch.equal(*rewards)
+        action = [w.allowed().float().argmax(1) for w in worlds]
+        if worlds[0].here.any():
+            break
+    pleased = [living.World({**book, "likes": x}, 64, pleaser=True) for x in (book["likes"], torch.zeros_like(book["likes"]))]
+    given = [[w.step(w.allowed().float().argmax(1))[1] for _ in range(20)] for w in pleased]
+    assert not torch.equal(torch.stack(given[0]), torch.stack(given[1]))

@@ -67,6 +67,27 @@ def train(library, without=(), rounds=1500, device="cuda", seed=0):
 
 
 @torch.no_grad()
+def shelve(library, net, size=128):
+    """The library as the world takes it: each text by its ``size`` main directions (those of the texts she may meet in
+    training; no text stays nothing), and what the reader makes of every exchange, right or wrong."""
+    device = next(net.parameters()).device
+    # of the exchanges of a storyline, all are read: held back only means that nothing learned from them
+    everything = {**library, "held": torch.zeros_like(library["held"])}
+    told, facts = exchanges(everything, False)
+    read = torch.cat([net(*(x[i:i + 8192].to(device) for x in told)).sigmoid().cpu() for i in range(0, len(facts), 8192)])
+    text, open_ = library["text"], ~library["held"]
+    met = torch.cat([library[k][open_].flatten() for k in ("words", "seen", "ideas", "they")]).unique()
+    met = text[met[met > 0]]
+    middle = met.mean(0)
+    main = torch.linalg.svd(met - middle, full_matrices=False)[2][:size]
+    small = (text - middle) @ main.T
+    small[0] = 0.0
+    scale = ((met - middle) @ main.T).std()
+    return {**library, "text": small / scale, "read": read.view(library["facts"].shape), "main": main, "middle": middle,
+            "scale": scale}
+
+
+@torch.no_grad()
 def judge(net, library, held=True):
     """For each fact, how well it is told apart (1 always, 0.5 by chance), and how much of the guessing by how common
     each is it saves (0 nothing, 1 all)."""
