@@ -77,7 +77,7 @@ class Brain(_Words, toy.Brain):
         self._speaks(dim, units)
         self.is_word.zero_()  # real sentences reach her senses: what words mean is knowledge, not a feeling
         self.on = torch.ones(5)  # the last: memory of each idea
-        self.senses = Both(texts, 3 * units, extra=2)
+        self.senses = Both(texts, 3 * units, extra=1)
         self.alike, self.done = Both(texts, LIKENESS, bias=False), nn.Linear(self.option, LIKENESS, bias=False)
         self.recalled = Both(texts, 3 * units)
         self.worth = Each(units, self.option, PLAIN + dim, len(SPANS))

@@ -1,7 +1,8 @@
 """A small brain of regions washed by chemicals, and a plain recurrent network of the same size.
 
 Fixed by anatomy: the regions, which reaches which, what sets each chemical off, how fast it clears, and that every
-chemical reaches every region. Learned: all strengths, including what each receptor does where it sits. No chemical
+chemical reaches every region and finds as many receptors there. A region's own activity is gone within hours, as in any brain: what lasts for days can
+only lie in the chemicals, in connections that changed, and in stored moments. Learned: all strengths, including what each receptor does where it sits. No chemical
 has a behaviour written for it. Who she is (``chart``) comes from outside: one trained brain serves any character.
 """
 
@@ -34,6 +35,10 @@ FAST = ("valuing", "striatum")  # half of whose units have connections that chan
 CLEARS = (0.5, 24.0, 0.5, 0.5, 6.0)  # hours
 ACTS_ON = ("gain", "threshold", "leak", "input", "learning")
 LIMIT = 2.0  # of a fast connection
+# How strongly the receptors of one chemical act in one region, all their kinds together. Which kinds, and whether they
+# raise or lower, is learned; that they are there is not. Left free, they were learned away: each life has other
+# sensitivities, so a brain did best by not listening (2026-12-22)
+AMOUNT = 0.5
 SPANS = (1.0, 8.0, 48.0)  # hours ahead each worth looks
 GUESSERS = 5
 CYCLES = 3  # rounds of signals between the regions in one moment: what she senses is three regions from her choice
@@ -42,6 +47,12 @@ CYCLES = 3  # rounds of signals between the regions in one moment: what she sens
 HOLDS = {"thalamus": (0.5, 2.0), "cortex": (1.0, 10.0), "hypothalamus": (1.0, 30.0),
          "hippocampus": (0.5, 5.0), "holding": (1.0, 100.0),
          "valuing": (1.0, 300.0), "cingulate": (1.0, 100.0), "striatum": (1.0, 100.0)}
+
+# Hours until activity has faded, again from the quickest unit to the slowest. When it could last for days the chemicals
+# were not needed for anything, and holding them still changed nothing she did (2026-12-22)
+FADES = {"thalamus": (0.1, 0.5), "cortex": (0.25, 2.0), "hypothalamus": (0.25, 3.0), "hippocampus": (0.1, 1.0),
+         "holding": (0.5, 3.0), "valuing": (0.25, 3.0), "cingulate": (0.5, 3.0), "striatum": (0.25, 3.0)}
+USUAL = 72.0  # hours over which she gets used to how much surprises her, how unsure she is and how things look
 
 Out = namedtuple("Out", "logits values worths guesses")
 
@@ -100,8 +111,10 @@ class Brain(_Net):
             self.register_buffer("at_" + name, _units((name,), units))
         # three sets: what a unit would become, how much it keeps, how much it listens to the others
         self.across = nn.Parameter(torch.randn(3 * n, n) / mask.float().sum(1).repeat(3)[:, None].sqrt())
-        self.senses, self.body = nn.Linear(obs + 2, 3 * units), nn.Linear(len(NEEDS) + 1, 3 * units)
-        lasts = torch.cat([torch.logspace(math.log10(a), math.log10(b), units) for a, b in map(HOLDS.get, REGIONS)])
+        self.senses, self.body = nn.Linear(obs + 1, 3 * units), nn.Linear(len(NEEDS) + 1, 3 * units)
+        lasts, fades = (torch.cat([torch.logspace(math.log10(a), math.log10(b), units) for a, b in map(x.get, REGIONS)])
+                        for x in (HOLDS, FADES))
+        self.register_buffer("fades", fades)
         moves = 1.0 - torch.exp(-1.0 / (CYCLES * lasts))
         self.bias = nn.Parameter(torch.cat([torch.zeros(n), torch.log(moves / (1.0 - moves)), torch.zeros(n)]))
         self.register_buffer("bursts", torch.tensor([0.0, 0.0, 1.0, 1.0, 0.0]))  # which are there at once
@@ -115,8 +128,12 @@ class Brain(_Net):
         self.alike = nn.Linear(obs, LIKENESS, bias=False)
         self.sharp, self.stamps = nn.Parameter(torch.tensor(1.0)), nn.Parameter(torch.tensor(0.0))
         self.recalled = nn.Linear(obs, 3 * units)
-        # quiet at birth: what each chemical does is learned. Ten times louder, she learned to know nobody
-        self.receptors = nn.Parameter(0.03 * torch.randn(len(ACTS_ON), 2, k, r))
+        self.receptors = nn.Parameter(torch.randn(len(ACTS_ON), 2, k, r))
+        # a receptor for what comes in, or for learning, only where something comes in or is learned
+        live = torch.ones(len(ACTS_ON), 1, 1, r)
+        for act, places in (("input", (SENSES, BODY, MEMORY)), ("learning", FAST)):
+            live[ACTS_ON.index(act)] = torch.tensor([float(n in places) for n in REGIONS])
+        self.register_buffer("live", live)
         self.fast_strength = nn.Parameter(0.05 * torch.randn(len(self.fast_units), len(self.fast_units)))
         self.release = nn.Linear(n + k, k)  # the regions' and the other chemicals' say in each release
         self.burst = nn.Parameter(torch.zeros(3))  # how sharply good news, surprise and doubt are felt
@@ -138,7 +155,8 @@ class Brain(_Net):
         n, f = len(REGIONS) * self.units, len(self.fast_units)
         zero = lambda *shape: torch.zeros(lives, *shape, device=device)  # noqa: E731
         return {"h": zero(n), "fast": zero(f, f), "trace": zero(f, f), "levels": zero(len(CHEMICALS)) + 0.5,
-                "value": zero(), "good": zero(), "met": zero(), "tired": zero(), "lived": zero(), **self._moments(zero)}
+                "value": zero(), "met": zero(), "tired": zero(), "lived": zero(), "usual": zero(3),
+                **self._moments(zero)}
 
     def _moments(self, zero):
         """An empty memory."""
@@ -149,6 +167,12 @@ class Brain(_Net):
         new = self.start(len(fresh), fresh.device)
         return {k: torch.where(fresh.view(-1, *[1] * (v.dim() - 1)), new[k], v) for k, v in state.items()}
 
+    def receives(self):
+        """What the receptors do: [ACTS_ON, sensitive or not, chemicals, regions], as strong everywhere."""
+        there = self.receptors * self.live
+        kinds = 2.0 * self.live.sum(0, keepdim=True)
+        return AMOUNT * there / ((there ** 2).sum((0, 1), keepdim=True) / kinds + 1e-8).sqrt()
+
     def felt(self, levels, chart=None):
         """What the chemicals do in each region: [lives, ACTS_ON, regions]. ``chart``: how strongly this being's
         receptors answer to each. A sensitive receptor answers to a
@@ -158,7 +182,7 @@ class Brain(_Net):
         moved = (answer(levels) - answer(torch.full_like(levels, 0.5))) * self.on[0]
         if chart is not None:
             moved = moved * chart[:, None]
-        return torch.einsum("btk,atkr->bar", moved, 2.0 * torch.tanh(self.receptors))
+        return torch.einsum("btk,atkr->bar", moved, self.receives())
 
     def _remember(self, s, obs, levels):
         """Binds the last moment to what came of it, then brings back what came of moments like this one."""
@@ -188,23 +212,28 @@ class Brain(_Net):
 
     def _release(self, s, obs, guesses, reward, hours):
         """The chemicals' levels now, but for news of this moment's worth (``_news``). What sets each off is fixed;
-        the regions and the other chemicals add a learned, bounded part."""
-        known = (s["lived"] > 0).float()
-        wrong = self.level((self.comes(obs) - guesses.mean(1)) ** 2).detach() * known
-        surprise = torch.tanh(10.0 * self.burst[1].exp() * wrong)
-        unsure = torch.tanh(100.0 * self.burst[2].exp() * self.level(guesses.var(1)).detach()) * known
+        the regions and the other chemicals add a learned, bounded part. Surprise, doubt and how things look are
+        felt against what she is used to: the usual is the middle."""
+        known = s["lived"] > 0
+        now = torch.stack([self.level((self.comes(obs) - guesses.mean(1)) ** 2), self.level(guesses.var(1)), s["value"]],
+                          1).detach()
+        # the first moments make the usual, later ones move it over days
+        moves = torch.maximum(1.0 - torch.exp(-hours / USUAL), 1.0 / s["lived"].clamp_min(1.0))
+        usual = torch.where(known[:, None], s["usual"] + moves[:, None] * (now - s["usual"]), s["usual"])
+        ratio = torch.log((now[:, :2] + 1e-6) / (usual[:, :2] + 1e-6))
+        surprise, unsure = torch.sigmoid(self.burst[1:].exp() * ratio).unbind(1)
+        looks = 0.5 + 0.4 * torch.tanh(now[:, 2] - usual[:, 2])
         slow = 1.0 - torch.exp(-hours / 24.0)
-        good = s["good"] + slow * (torch.tanh(reward) - s["good"])
-        met = s["met"] + slow * (torch.exp(-4.0 * drive(obs[:, SENSED["lacks"]])) - s["met"])
+        met = s["met"] + slow * (1.0 / (1.0 + 4.0 * drive(obs[:, SENSED["lacks"]])) - s["met"])
         tired = torch.where(hours > 4.0, 0.1 * s["tired"],
                             s["tired"] + (1 - s["tired"]) * (1 - torch.exp(-hours / 14.0)))
-        source = torch.stack([0.5 + 0.1 * good, met, surprise, unsure, 0.7 * tired + 0.3 * obs[:, ENERGY].clamp(0, 1)], 1)
+        source = torch.stack([looks, met, surprise, unsure, 0.1 + 0.6 * tired + 0.3 * obs[:, ENERGY].clamp(0, 1)], 1)
         told = 0.15 * torch.tanh(self.release(torch.cat([s["h"], s["levels"] - 0.5], 1)))
         # a burst is there at once; what is left of it clears by the hour
         clear = 1.0 - torch.exp(-hours[:, None] / self.clears)
         levels = s["levels"] + clear * (source + told - s["levels"])
         burst = torch.maximum(levels, source * self.bursts)
-        return burst.clamp(0.0, 1.0), {"good": good, "met": met, "tired": tired}
+        return burst.clamp(0.0, 1.0), {"met": met, "tired": tired, "usual": usual}
 
     def _news(self, s, levels, value, reward, hours):
         """Dopamine's burst or dip: better or worse than she had thought this moment would turn out."""
@@ -227,11 +256,12 @@ class Brain(_Net):
         levels = self._hold(levels, hold)
         gain, threshold, leak, listens, learns = (
             x.repeat_interleave(units, 1) for x in self.felt(levels, chart).unbind(1))
-        old, f = s["h"], self.fast_units
+        old, f = s["h"] * torch.exp(-hours[:, None] / self.fades), self.fast_units
         outer = old.new_zeros(len(obs), 3, len(REGIONS), units)
         body = torch.cat([obs[:, :len(NEEDS)], hours[:, None] / 8.0], 1)
         outer[:, :, REGIONS.index(SENSES)] = self.senses(
-            torch.cat([self._wordless(obs), reward[:, None], hours[:, None] / 8.0], 1)).view(-1, 3, units)
+            # how good a moment was reaches her as dopamine alone: nothing tells the senses
+            torch.cat([self._wordless(obs), hours[:, None] / 8.0], 1)).view(-1, 3, units)
         outer[:, :, REGIONS.index(BODY)] = self.body(body).view(-1, 3, units)
         back, memory = self._remember(s, obs, levels)
         outer[:, :, REGIONS.index(MEMORY)] = self.recalled(self._wordless(back)).view(-1, 3, units)

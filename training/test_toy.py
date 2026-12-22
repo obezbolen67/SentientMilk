@@ -12,6 +12,7 @@ from training.toy.world import (
     HOSTILE,
     LEAVE,
     MIDDLE,
+    NOVELTY,
     OBJECT,
     OBS,
     OPEN,
@@ -474,3 +475,21 @@ def test_a_trigger_is_looked_for_with_and_without_a_chemical():
     torch.manual_seed(0)
     found = exam.trigger(Brain(OBS, len(ACTIONS), units=8).eval(), 1, "cpu", lives=2, holds=(None, {"dopamine": 0.5}))
     assert len(found) == 2 and all(-1 <= x <= 1 for one in found for x in one.values())
+
+
+def test_chemistry_shapes_what_matters_to_her():
+    calm, restless = (World(4, character={"chart": x}) for x in ((1.0,) * 5, (1.6, 0.6, 1.8, 1.0, 1.0)))
+    assert torch.allclose(calm.weight[0], torch.tensor(MIDDLE["weight"]))
+    assert (restless.weight[0, [NOVELTY, OWN]] > 1.5 * calm.weight[0, [NOVELTY, OWN]]).all()
+
+
+def test_things_happen_to_each_life_on_its_own_day():
+    from training.toy import exam
+    world, done, seen = World(4), {}, []
+    for days in ([0, 1, 2, 3], [1, 2, 3, 4], [2, 3, 4, 5]):
+        world.day[:] = torch.tensor(days)
+        exam.happens(world, {2: lambda w, lives: seen.append(lives.tolist())}, done)
+    assert seen == [[False, False, True, True], [False, True, False, False], [True, False, False, False]]
+    world.nature[:], world.bond[:] = 0.5, 0.3
+    exam.become(world, torch.tensor([True, False, False, False]), None, exam.CRUEL)
+    assert (world.nature[0] == -0.9).all() and (world.bond[0] == 0).all() and (world.nature[1:] == 0.5).all()

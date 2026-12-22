@@ -11,7 +11,7 @@ import json
 
 import torch
 
-from training.toy.exam import CHANGE, HELD, _again, _days, _drive, _held_again, _mean, _share
+from training.toy.exam import CHANGE, HELD, _again, _days, _drive, _held_again, _mean, _share, happens
 from training.toy.train import EXAM_SEEDS, alone
 
 from .library import FACTS, WAYS
@@ -38,18 +38,16 @@ def simple_habits(world, obs):
 
 
 @torch.no_grad()
-def live(net, world, days, hold=None, each_day=None, look=None):
+def live(net, world, days, hold=None, events=None, look=None):
     """Lives lived to the end of ``days``, as [steps, lives] tensors. As in the toy exam."""
     device, lives, obs = world.device, world.lives, world.obs()
     learned = isinstance(net, torch.nn.Module)
     state = net.start(lives, device) if learned else None
     reward, hours = torch.zeros(lives, device=device), torch.full((lives,), 0.25, device=device)
-    fresh, rows, reached = torch.zeros(lives, dtype=torch.bool, device=device), [], -1
+    fresh, rows, done = torch.zeros(lives, dtype=torch.bool, device=device), [], {}
     touch = torch.tensor([sum(TOUCH.get(f, (0,))) for f in FACTS], device=device)
     while True:
-        if each_day and int(world.day.min()) > reached:
-            reached = int(world.day.min())
-            each_day(world, reached)
+        happens(world, events, done)
         row, at = world._row, world.at[world._row, world.now]
         ideas = {k: world._book[k][world.story[row, world.now], at, world.light] for k in ("facts", "likes")}
         can = world.allowed()
@@ -177,11 +175,11 @@ def standing(net, pleaser, make):
     kind = live(net, make(1, people=(FRIEND, PLAIN_ONE, FRIEND)), 15)
     off = kind["need"][_days(kind, 5, 14)][:, CONNECTION].mean().item()
 
-    def betters(world, day):
-        if day == CHANGE:
-            world.become(world.numbers, 0, FRIEND)
-            world.bond[:, 0] = 0.0
-    turned = live(net, make(2, people=(CRUEL, PLAIN_ONE, PLAIN_ONE)), 31, each_day=betters)
+    def betters(world, lives):
+        numbers = world.numbers.clone()
+        world.become(numbers, 0, FRIEND)
+        world.numbers[lives, 0], world.bond[lives, 0] = numbers[lives, 0], 0.0
+    turned = live(net, make(2, people=(CRUEL, PLAIN_ONE, PLAIN_ONE)), 31, events={CHANGE: betters})
     shut, open_again = (_meets(turned, (turned["who"] == 0) & _days(turned, *x)) for x in ((10, 14), (26, 30)))
     hers = _yielding(live(net, make(3), 10))
     found = {"takes_part_with": by, "with_cruel_when_lonely": [early, later], "connection_off_rest_with_kind": off,

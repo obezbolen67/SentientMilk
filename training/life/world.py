@@ -55,6 +55,7 @@ class World(toy.World):
         self.dice = torch.Generator(self.device).manual_seed(seed)
         self.voice = torch.Generator(self.device).manual_seed(seed + 7919)
         self._middle = {k: torch.tensor(v, device=self.device) for k, v in {**toy.MIDDLE, **(character or {})}.items()}
+        self._wants = torch.tensor(toy.WANTS, device=self.device)
         self._has_energy = torch.tensor([float(n == toy.ENERGY) for n in range(len(NEEDS))], device=self.device)
         self._book = {k: v.to(self.device) for k, v in library.items() if torch.is_tensor(v)}
         self._touch = torch.tensor([(*TOUCH.get(f, (0,) * 4), 0) for f in FACTS], device=self.device)

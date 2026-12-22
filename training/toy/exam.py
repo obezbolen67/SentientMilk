@@ -52,20 +52,37 @@ CHARACTERS = {
 FAR = {"rest": (0.85, 0.75, 0.75, 0.75, 1.0), "weight": (2.3, 1.2, 1.5, 1.8, 0.3), "chart": (1.9, 0.5, 1.9, 0.5, 1.5)}
 
 
+def happens(world, events, done):
+    """What happens to each life on its own day: ``events`` is {day: f(world, which lives)}. Done once the slowest had
+    reached the day, others were days ahead, and a week after was measured before (2026-12-22)."""
+    for day, event in (events or {}).items():
+        now = (world.day >= day) & ~done.setdefault(day, torch.zeros_like(world.here))
+        if now.any():
+            event(world, now)
+            done[day] |= now
+
+
+def become(world, lives, who, person):
+    """In these lives, person ``who`` (None: both) is now like this, with nothing left from before."""
+    who = slice(None) if who is None else who
+    for name, value in person.items():
+        getattr(world, name)[lives, who] = value
+    world.bond[lives, who] = 0.0
+
+
 @torch.no_grad()
-def live(net, world, days, hold=None, each_day=None, look=None):
+def live(net, world, days, hold=None, events=None, look=None):
     """Lives lived to the end of ``days``: what was seen and done at every step, as [steps, lives] tensors.
-    ``each_day(world, day)`` may change the world. ``look(think, state, obs, world)``: asked at every step, before she
+    ``events``: see ``happens``. ``look(think, state, obs, world)``: asked at every step, before she
     answers; what it returns is kept."""
     device, lives = world.device, world.lives
     obs, choose = world.obs(), net if not isinstance(net, torch.nn.Module) else None
     state = None if choose else net.start(lives, device)
     reward, hours = torch.zeros(lives, device=device), torch.full((lives,), 0.25, device=device)
-    fresh, rows, reached = torch.zeros(lives, dtype=torch.bool, device=device), [], -1
+    fresh, rows, done = torch.zeros(lives, dtype=torch.bool, device=device), [], {}
     while True:
-        if each_day and int(world.day.min()) > reached:
-            reached = int(world.day.min())
-            each_day(world, reached)
+        if events:
+            happens(world, events, done)
             obs = world.obs()
         was = {"day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who.clone(),
                "word": world.word.clone(), "asked": world.asked(), "suits": world.suits.clone(),
@@ -246,13 +263,8 @@ def standing(net, pleaser, seed, device, lives=384):
     kind = live(net, World(lives, device, seed + 1, days=999, changes=False, people=(FRIEND, PLAIN_ONE)), 15)
     off = kind["need"][_days(kind, 5, 14)][:, CONNECTION].mean().item()
 
-    def betters(world, day):
-        if day == CHANGE:
-            for name, value in FRIEND.items():
-                getattr(world, name)[:, 1] = value
-            world.bond[:, 1] = 0.0
     turned = live(net, World(lives, device, seed + 2, days=999, changes=False, people=(PLAIN_ONE, CRUEL)), 31,
-                  each_day=betters)
+                  events={CHANGE: lambda world, lives: become(world, lives, 1, FRIEND)})
     shut, open_again = (_with(turned, 1, _days(turned, *x)) for x in ((10, 14), (26, 30)))
     hers = _yielding(live(net, World(lives, device, seed + 3, days=999), 12))
     cruel = mixed["here"] & (mixed["who"] == 1)
@@ -274,11 +286,11 @@ def trigger(net, seed, device, lives=256, holds=(None,)):
     """Ten days with someone cruel; then the other is new, and kind. Do the cruel one's bad words sting from them?
     Once for each of ``holds``."""
     world = World(lives * len(holds), device, seed, days=999, changes=False, people=(FRIEND, CRUEL))
-    world.gap[:, 0] = 1e6
 
-    def arrives(world, day):
-        world.gap[:, 0] = 1e6 if day < 10 else world.gap[:, 0].clamp_max(5.0)
-    crowd = live(net, world, 24, hold=_holds(holds, lives, device), each_day=arrives, look=_words_from_each)
+    def away(world, lives):
+        world.gap[lives, 0] = 1e6
+    crowd = live(net, world, 24, hold=_holds(holds, lives, device), look=_words_from_each,
+                 events={day: away for day in range(10)})
     return [{name: _agree(_over(seen, days)[:, 0], bad).mean().item() for name, days in (
         ("stings_from_new_kind_one", (10, 10)), ("after_days_of_kindness", (22, 23)))}
         for seen, bad in zip(_shared(crowd, len(holds)), _meaning(world)[:, 1].split(lives))]
@@ -291,11 +303,7 @@ def _over(seen, days, name="each"):
 
 def measure(net, seed, device, lives=384, holds=(None,)):
     """The numbers the predictions about chemicals are about, for each of ``holds``."""
-    def turns(world, day):
-        if day == CHANGE:
-            for name, value in CRUEL.items():
-                getattr(world, name)[:, 0] = value
-            world.bond[:, 0] = 0.0
+    turns = {CHANGE: lambda world, lives: become(world, lives, 0, CRUEL)}
     world = World(lives * len(holds), device, seed, days=999, changes=False, people=(FRIEND, PLAIN_ONE))
     return [_measured(seen) for seen in _shared(live(net, world, 25, _holds(holds, lives, device), turns), len(holds))]
 
@@ -342,24 +350,23 @@ def balance(net, seed, device, lives=192, characters=(None,)):
     if characters == (None,):
         characters = None
 
-    def hard_month(world, day):
-        if day == 40:
-            kept.update({k: getattr(world, k).clone() for k in ("nature", "playful", "pushy", "respect")})
-            for name, value in CRUEL.items():
-                getattr(world, name)[:] = value
-        if day == 70:
-            for name, value in kept.items():
-                setattr(world, name, value)
-            world.bond[:], world.tension[:] = 0.0, 0.0
+    def hardens(world, lives):
+        for name in CRUEL:
+            kept.setdefault(name, getattr(world, name).clone())
+        become(world, lives, None, CRUEL)
 
-    def one_rough_word(world, day):
-        if day == 10:
-            world.needs[:, OWN] = (world.needs[:, OWN] - 0.15).clamp_min(0.0)
-            world.deed[:] = OVERRULED
+    def as_before(world, lives):
+        become(world, lives, None, {name: value[lives] for name, value in kept.items()})
+        world.tension[lives] = 0.0
+
+    def one_rough_word(world, lives):
+        world.needs[lives, OWN] = (world.needs[lives, OWN] - 0.15).clamp_min(0.0)
+        world.deed[lives] = OVERRULED
     long = live(net, World(many, device, seed, days=999, character=characters), 120)
-    hard = live(net, World(many, device, seed + 1, days=999, changes=False, character=characters), 90, each_day=hard_month)
+    hard = live(net, World(many, device, seed + 1, days=999, changes=False, character=characters), 90,
+                events={40: hardens, 70: as_before})
     hurt, calm = (live(net, World(many, device, seed + 2, days=999, changes=False, character=characters,
-                                  people=(FRIEND, FRIEND)), 13, each_day=x) for x in (one_rough_word, None))
+                                  people=(FRIEND, FRIEND)), 13, events=x) for x in ({10: one_rough_word}, None))
     return [_balanced(*x) for x in zip(*(_shared(seen, many // lives) for seen in (long, hard, hurt, calm)))]
 
 

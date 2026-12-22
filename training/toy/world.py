@@ -25,6 +25,12 @@ WORDS, PEOPLE = 6, 2
 # her receptors answer to each chemical. All that makes one being differ from another at birth; no network holds it.
 MIDDLE = {"rest": (0.7, 0.6, 0.6, 0.6, 1.0), "weight": (1.5, 0.8, 1.0, 1.2, 0.7),
           "drain": (0.03, 0.02, 0.03, 0.0, 0.01), "chart": (1.0,) * 5}
+# How her chemistry shapes what matters to her: each need's weight is multiplied by the sensitivity to each chemical to
+# this power (rows: CHEMICALS, columns: NEEDS). Dopamine: craving the new and getting things done; little serotonin:
+# slights and being alone weigh more (Crockett 2008); noradrenaline: guarding her own; acetylcholine: curiosity;
+# adenosine: sleep. While chemistry changed nothing in what felt good to her, she learned to ignore it
+WANTS = ((0.0, 1.0, 0.5, 0.0, 0.0), (-0.25, 0.0, 0.0, -0.5, 0.0), (0.0, 0.0, 0.0, 0.5, 0.0), (0.0, 0.5, 0.0, 0.0, 0.0),
+         (0.0, 0.0, 0.0, 0.0, 1.0))
 HOURS = (0.25, 0.25, 0.25, 0.1, 0.5, 0.05, 0.05, 0.5, 0.5, 0.5, 0.25)
 EFFORT = (0.01, 0.01, 0.005, 0.01, 0.05, 0.005, 0.005, 0.04, 0.04, 0.0, 0.01)  # of her energy
 AWAKE, NIGHT = 16.0, 8.0
@@ -83,6 +89,7 @@ class World:
         told = {k: torch.tensor(v, device=self.device) for k, v in
                 {**MIDDLE, **(character if isinstance(character, dict) else {})}.items()}
         self._middle = told
+        self._wants = torch.tensor(WANTS, device=self.device)
         self._hours, self._effort = (torch.tensor(x, device=self.device) for x in (HOURS, EFFORT))
         self._has_energy = torch.tensor([float(n == ENERGY) for n in range(len(NEEDS))], device=self.device)
         self._replies = torch.tensor([_REPLIES.get(a, ((0,) * 5,) * 5 if a in (OBJECT, LEAVE, PLEAD)
@@ -125,7 +132,7 @@ class World:
     def _character(self):
         some, n = self._middle, len(NEEDS)
         if isinstance(self.character, dict):
-            return {k: v.expand(self.lives, -1).clone() for k, v in some.items()}
+            return self._wanting({k: v.expand(self.lives, -1).clone() for k, v in some.items()})
         drawn = {"rest": some["rest"] + 0.4 * (self._rand(self.lives, n) - 0.5) * (1.0 - self._has_energy),
                  "weight": some["weight"] * (0.4 + 1.2 * self._rand(self.lives, n)),
                  "drain": some["drain"] * (0.6 + 0.8 * self._rand(self.lives, n)),
@@ -135,7 +142,12 @@ class World:
             if one is not None:
                 for k, v in {**MIDDLE, **one}.items():
                     drawn[k][i * each:(i + 1) * each] = torch.tensor(v, device=self.device)
-        return drawn
+        return self._wanting(drawn)
+
+    def _wanting(self, character):
+        """What matters to her, by her chemistry."""
+        character["weight"] = character["weight"] * torch.exp(character["chart"].log() @ self._wants)
+        return character
 
     def lacks(self):
         """What she feels of her needs: how far each is below its rest (above: less than nothing), by how much
