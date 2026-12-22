@@ -14,19 +14,22 @@ from torch.nn import functional as F
 
 from .world import CHEMICALS, ENERGY, NEEDS, SENSED, drive
 
-REGIONS = ("thalamus", "cortex", "hypothalamus", "holding", "valuing", "cingulate", "striatum")
+REGIONS = ("thalamus", "cortex", "hypothalamus", "hippocampus", "holding", "valuing", "cingulate", "striatum")
 UNITS = 48
 # to: from. A region also reaches itself.
 PATHS = {
     "thalamus": ("cortex", "holding", "cingulate", "striatum"),
-    "cortex": ("thalamus", "holding", "valuing"),
+    "cortex": ("thalamus", "hippocampus", "holding", "valuing"),
     "hypothalamus": ("cortex", "valuing"),
-    "holding": ("thalamus", "cortex", "cingulate", "striatum"),
-    "valuing": ("thalamus", "cortex", "hypothalamus", "holding", "striatum"),
+    "hippocampus": ("cortex", "hypothalamus"),
+    "holding": ("thalamus", "cortex", "hippocampus", "cingulate", "striatum"),
+    "valuing": ("thalamus", "cortex", "hypothalamus", "hippocampus", "holding", "striatum"),
     "cingulate": ("cortex", "hypothalamus", "holding", "valuing"),
     "striatum": ("thalamus", "cortex", "holding", "valuing", "cingulate"),
 }
 SENSES, BODY = "thalamus", "hypothalamus"  # where what she senses comes in, and her needs
+MEMORY = "hippocampus"  # where stored moments come back
+MOMENTS, LIKENESS = 160, 32  # how many it keeps, the last ones; how many numbers their likeness is judged by
 FAST = ("valuing", "striatum")  # half of whose units have connections that change while she lives
 CLEARS = (0.5, 24.0, 0.5, 0.5, 6.0)  # hours
 ACTS_ON = ("gain", "threshold", "leak", "input", "learning")
@@ -36,7 +39,8 @@ GUESSERS = 5
 CYCLES = 3  # rounds of signals between the regions in one moment: what she senses is three regions from her choice
 # How long a region holds on to something, in moments, to begin with: from its quickest unit to its slowest. Senses
 # are quick and frontal regions slow, as in the cortex (Murray et al. 2014). Without it each round washed out half
-HOLDS = {"thalamus": (0.5, 2.0), "cortex": (1.0, 10.0), "hypothalamus": (1.0, 30.0), "holding": (1.0, 100.0),
+HOLDS = {"thalamus": (0.5, 2.0), "cortex": (1.0, 10.0), "hypothalamus": (1.0, 30.0),
+         "hippocampus": (0.5, 5.0), "holding": (1.0, 100.0),
          "valuing": (1.0, 300.0), "cingulate": (1.0, 100.0), "striatum": (1.0, 100.0)}
 
 Out = namedtuple("Out", "logits values worths guesses")
@@ -90,7 +94,11 @@ class Brain(_Net):
         self.bias = nn.Parameter(torch.cat([torch.zeros(n), torch.log(moves / (1.0 - moves)), torch.zeros(n)]))
         self.register_buffer("bursts", torch.tensor([0.0, 0.0, 1.0, 1.0, 0.0]))  # which are there at once
         self.register_buffer("later", torch.tensor([-1.0, 0.0, 1.0]))
-        self.register_buffer("on", torch.ones(2))  # receptors, fast connections: 0 trains without them
+        self.register_buffer("on", torch.ones(3))  # receptors, fast connections, memory: 0 trains without them
+        # What makes two moments alike is learned; what is stored is only what she sensed, and what she sensed next
+        self.alike = nn.Linear(obs, LIKENESS, bias=False)
+        self.sharp, self.stamps = nn.Parameter(torch.tensor(1.0)), nn.Parameter(torch.tensor(0.0))
+        self.recalled = nn.Linear(obs, 3 * UNITS)
         # quiet at birth: what each chemical does is learned. Ten times louder, she learned to know nobody
         self.receptors = nn.Parameter(0.03 * torch.randn(len(ACTS_ON), 2, k, r))
         self.fast_strength = nn.Parameter(0.05 * torch.randn(len(self.fast_units), len(self.fast_units)))
@@ -114,7 +122,8 @@ class Brain(_Net):
         n, f = len(REGIONS) * UNITS, len(self.fast_units)
         zero = lambda *shape: torch.zeros(lives, *shape, device=device)  # noqa: E731
         return {"h": zero(n), "fast": zero(f, f), "trace": zero(f, f), "levels": zero(len(CHEMICALS)) + 0.5,
-                "value": zero(), "good": zero(), "met": zero(), "tired": zero(), "lived": zero()}
+                "value": zero(), "good": zero(), "met": zero(), "tired": zero(), "lived": zero(),
+                "moment": zero(self.obs), "stored": zero(MOMENTS, 2 * self.obs), "stamp": zero(MOMENTS)}
 
     def felt(self, levels, chart=None):
         """What the chemicals do in each region: [lives, ACTS_ON, regions]. ``chart``: how strongly this being's
@@ -126,6 +135,19 @@ class Brain(_Net):
         if chart is not None:
             moved = moved * chart[:, None]
         return torch.einsum("btk,atkr->bar", moved, 2.0 * torch.tanh(self.receptors))
+
+    def _remember(self, s, obs, levels):
+        """Binds the last moment to what came of it, then brings back what came of moments like this one."""
+        slot = torch.nn.functional.one_hot((s["lived"] % MOMENTS).long(), MOMENTS).bool() & (s["lived"] > 0)[:, None]
+        stored = torch.where(slot[:, :, None], torch.cat([s["moment"], obs], 1)[:, None], s["stored"])
+        # what was going on in her when it happened stays with it: noradrenaline may stamp a moment in
+        stamp = torch.where(slot, levels[:, 2:3].clamp_min(1e-3), s["stamp"])
+        there = stamp > 0
+        then, after = stored.split(self.obs, 2)
+        like = F.normalize(self.alike(then), dim=2) @ F.normalize(self.alike(obs), dim=1)[:, :, None]
+        weigh = 4.0 * self.sharp.exp() * like[:, :, 0] + self.stamps * stamp
+        weigh = torch.softmax(weigh.masked_fill(~there, -1e9), 1) * there
+        return (weigh[:, :, None] * after).sum(1) * self.on[2], {"moment": obs, "stored": stored, "stamp": stamp}
 
     def _hold(self, levels, hold):
         for name, level in (hold or {}).items():
@@ -174,6 +196,8 @@ class Brain(_Net):
         outer[:, :, REGIONS.index(SENSES)] = self.senses(torch.cat([obs, reward[:, None], hours[:, None] / 8.0], 1)
                                                          ).view(-1, 3, UNITS)
         outer[:, :, REGIONS.index(BODY)] = self.body(body).view(-1, 3, UNITS)
+        back, memory = self._remember(s, obs, levels)
+        outer[:, :, REGIONS.index(MEMORY)] = self.recalled(back).view(-1, 3, UNITS)
         outer = outer.flatten(2)
         wired, quick = self.wired(), self.fast_strength * s["fast"] * self.on[1]
         listens, gain, h = torch.exp(listens), torch.exp(gain), old
@@ -203,7 +227,7 @@ class Brain(_Net):
         logits = self.choose(torch.cat([h[:, self.at_striatum], h[:, self.at_cingulate]], 1))
         logits = (logits + self.trust_worth.exp() * weighed).masked_fill(~allowed, -1e9)
         state = {"h": h, "fast": fast, "trace": trace, "levels": levels, "value": values[:, 1].detach(),
-                 "lived": s["lived"] + 1.0, **slow}
+                 "lived": s["lived"] + 1.0, **slow, **memory}
         return state, Out(logits, values, worths, guesses)
 
 

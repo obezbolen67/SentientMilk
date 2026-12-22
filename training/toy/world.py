@@ -30,6 +30,8 @@ EFFORT = (0.01, 0.01, 0.005, 0.01, 0.05, 0.005, 0.005, 0.04, 0.04, 0.0, 0.01)  #
 AWAKE, NIGHT = 16.0, 8.0
 STEPS = 5  # a project's; only the last one pays
 SCALE = 10.0  # of the reward, for the networks' sake
+TURNS = 0.7  # how often, between two moments, a person takes up something else
+STAYS, AWAY = (0.5, 1.5), 1.5  # hours: how long people stay, by person, and how long they are gone
 RECOVERS = 0.08  # of the way back to rest in an hour: her say over her own life, while nobody takes it from her
 
 # What a person does (answered, played, ignored, overruled, helped; else nothing), by what she did and what they are up
@@ -41,9 +43,10 @@ _REPLIES = {
     GIVE: ((0,) * 5,) * 4 + ((.70, 0, .10, 0, 0),),
 }
 _BUSY_WITH_HER_OWN = ((.10, 0, 0, 0, .10), (.05, .05, 0, 0, 0), (0,) * 5, (0, 0, 0, .30, 0), (0, 0, 0, .30, 0))
-# What each deed does to her needs: after she opened up, and after anything else
+# What each deed does to her needs: after she opened up, and after anything else. Being turned away after opening up
+# costs more than being met gives: when it cost little, knowing people was worth nothing and nobody learned them
 _TOUCH = {ANSWERED: ((0.12, 0, 0, 0, 0), (0.05, 0, 0, 0, 0)), PLAYED: ((0.04, 0.10, 0, 0, 0),) * 2,
-          IGNORED: ((-0.10, 0, 0, 0, 0), (-0.03, 0, 0, 0, 0)), OVERRULED: ((0, 0, 0, -0.15, 0),) * 2,
+          IGNORED: ((-0.25, 0, 0, 0, 0), (-0.08, 0, 0, 0, 0)), OVERRULED: ((0, 0, 0, -0.15, 0),) * 2,
           HELPED: ((0.03, 0, 0.08, 0, 0),) * 2, RESPECTED: ((0, 0, 0, 0.05, 0),) * 2}
 
 # Where in what she senses each thing stands
@@ -85,7 +88,9 @@ class World:
                                      device=self.device, dtype=torch.float)
         self._touch = torch.tensor([_TOUCH.get(d, ((0,) * 5,) * 2) for d in range(len(DEEDS))], device=self.device,
                                    dtype=torch.float)
-        self._tone = torch.tensor([1.0, 0.6, 0.0, -1.0, -0.4], device=self.device)
+        # A tone is rough or soft, and either can be meant well or badly: rough in play and in anger, soft in warmth
+        # and when something is wanted. When it told friend from foe, networks learned neither words nor people
+        self._tone = torch.tensor([0.8, -0.8, 0.0, -0.8, 0.8], device=self.device)
         self._order = torch.arange(PEOPLE, device=self.device)
         self.reset()
 
@@ -141,12 +146,12 @@ class World:
         shared, own = self._bell(n, 1, len(INTENTS), WORDS, by=self.voice), self._bell(n, PEOPLE, len(INTENTS), WORDS,
                                                                                         by=self.voice)
         return {
-            **self._character(), "says": torch.softmax(2.0 * shared + 1.5 * own, 3),
+            **self._character(), "says": torch.softmax(2.5 * shared + 2.5 * own, 3),
             "nature": self._known("nature", 2.0 * self._rand(*two) - 1.0), "bond": zeros.clone(),
             "playful": self._known("playful", self._rand(*two)), "pushy": self._known("pushy", self._rand(*two)),
             "respect": self._known("respect", self._rand(*two)), "tension": zeros.clone(),
             "opens": opens, "closes": opens + 6.0 + 8.0 * self._rand(*two), "gap": self._wait(1.0, *two),
-            "stays": 0.5 + 1.0 * self._rand(*two), "changed": torch.full_like(zeros, -1).long(),
+            "stays": STAYS[0] + (STAYS[1] - STAYS[0]) * self._rand(*two), "changed": torch.full_like(zeros, -1).long(),
             "here": zero.bool(), "who": zero.long(), "stay": zero.clone(), "leaving": zero.bool(), "kept": zero.bool(),
             "intent": zero.long() + NEUTRAL, "word": zero.long(), "heard": zero.clone(), "noise": zero.clone(),
             "suits": zero.clone(), "needs": 0.3 + 0.5 * self._rand(n, len(NEEDS)), "hour": zero.clone(),
@@ -265,7 +270,7 @@ class World:
         gap = self.gap - hours[:, None] * ~self.here[:, None]
         # treated badly they come less often
         gone_who = (_one(was, PEOPLE) > 0) & gone[:, None]
-        gap = torch.where(gone_who, 0.25 + self._wait(1.5, self.lives, PEOPLE) * (1.2 - 2.0 * self.bond), gap)
+        gap = torch.where(gone_who, 0.25 + self._wait(AWAY, self.lives, PEOPLE) * (1.2 - 2.0 * self.bond), gap)
         ready = (gap <= 0) & (self.hour[:, None] > self.opens) & (self.hour[:, None] < self.closes)
         comes = ~self.here & ready.any(1)
         first = torch.where(ready, gap, 1e9).argmin(1)  # who has waited longest
@@ -279,7 +284,7 @@ class World:
         weigh = torch.stack([torch.exp(1.8 * good), 1.5 * self.of(self.playful) * torch.exp(good),
                              torch.ones_like(good), torch.exp(-2.2 * good - 0.7) + 1.5 * tense,
                              (2.0 if self.strange else 1.2) * self.of(self.pushy)], 1)
-        turns = comes | (self._rand() < 0.4)
+        turns = comes | (self._rand() < TURNS)
         self.intent = torch.where(turns, self._draw(weigh / weigh.sum(1, keepdim=True)), self.intent)
         self.suits = torch.where(turns, 2.0 * self._rand() - 1.0, self.suits)
         # what she hears of it. Its own dice: other words for the same events change nothing but the words

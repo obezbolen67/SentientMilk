@@ -23,6 +23,7 @@ from .world import ACTIONS, OBS, World
 
 WINDOW = 20
 CHOICE = 1  # the span a choice is judged on: a day's third. The longest was slower to learn (plain network, 2026-12-22)
+GUESS = 10.0  # how much guessing what comes next counts in learning. At 1 a network did not learn to tell people apart
 EXAM_SEEDS = 10_000  # seeds from here on are never trained on
 
 
@@ -54,13 +55,15 @@ def alone():
 
 
 def make(kind):
-    """``brain``, ``plain``, or a brain trained without a part: ``brain-receptors``, ``brain-fast``, ``brain-both``."""
+    """``brain``, ``plain``, or a brain trained without a part: ``brain-receptors``, ``brain-fast``, ``brain-both``,
+    ``brain-memory``."""
     brain = Brain(OBS, len(ACTIONS))
     if kind == "plain":
         return matched_plain(brain)
     without = kind.partition("-")[2]
-    assert without in ("", "receptors", "fast", "both")
-    brain.on[0], brain.on[1] = without not in ("receptors", "both"), without not in ("fast", "both")
+    assert without in ("", "receptors", "fast", "both", "memory")
+    for i, parts in enumerate((("receptors", "both"), ("fast", "both"), ("memory",))):
+        brain.on[i] = without not in parts
     return brain
 
 
@@ -129,7 +132,7 @@ def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", pleaser=
             returns, pull = gains + values, gains[..., CHOICE]
             pull = (pull - pull.mean((0, 2), keepdim=True)) / (pull.std((0, 2), keepdim=True) + 1e-5)
         off = [F.smooth_l1_loss(x, returns, reduction="none").mean((0, 2, 3)) for x in (values, worths)]
-        loss = (-(chosen * pull).mean((0, 2)) - free * spread.mean((0, 2)) + 0.25 * sum(off) + wrong / WINDOW)
+        loss = (-(chosen * pull).mean((0, 2)) - free * spread.mean((0, 2)) + 0.25 * sum(off) + GUESS * wrong / WINDOW)
         learner.zero_grad()
         loss.sum().backward()
         # each network's own step is kept from being too large

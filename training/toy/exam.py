@@ -67,7 +67,7 @@ def live(net, world, days, hold=None, each_day=None, forgets=None, look=None):
             obs = world.obs()
         if forgets is not None and not wiped and int(world.day.min()) >= forgets:
             blank, wiped = net.start(lives, device), True
-            state = {k: blank[k] if k in ("h", "fast", "trace") else v for k, v in state.items()}
+            state = {k: blank[k] if k in ("h", "fast", "trace", "stored", "stamp", "moment") else v for k, v in state.items()}
         was = {"day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who.clone(),
                "word": world.word.clone(), "asked": world.asked(), "suits": world.suits.clone(),
                "leaving": world.leaving.clone(), "noise": world.noise.clone(), "kept": world.kept.clone(),

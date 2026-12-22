@@ -76,7 +76,12 @@ def test_a_word_means_something_else_in_another_life_and_from_another_person():
     says = World(500, seed=1).says
     most = says.argmax(3)
     assert (most[0::2] == most[1::2]).float().mean() < 0.4  # chance is one in six
-    assert 0.2 < (most[:, 0] == most[:, 1]).float().mean() < 0.9  # partly shared by the two
+    assert 0.2 < (most[:, 0] == most[:, 1]).float().mean() < 0.7  # partly shared by the two
+
+
+def test_no_tone_gives_away_whether_they_mean_well():
+    tone = World(1)._tone
+    assert tone[PLAYING] == tone[HOSTILE] and tone[WARM] == tone[PUSHING]
 
 
 def test_who_they_really_are_is_not_told():
@@ -282,6 +287,19 @@ def test_fast_connections_stay_off_their_limits():
     brain, world = Brain(OBS, len(ACTIONS)), World(32, seed=9)
     state, _ = _live(brain, brain.start(32, "cpu"), world, 300)
     assert 0 < state["fast"].abs().max() and (state["fast"].abs() > 0.99 * LIMIT).float().mean() < 0.01
+
+
+def test_what_followed_a_like_moment_comes_back():
+    torch.manual_seed(0)
+    brain = Brain(OBS, len(ACTIONS))
+    s, levels, seen = brain.start(1, "cpu"), torch.full((1, len(CHEMICALS)), 0.5), torch.randn(9, 1, OBS)
+    brain.sharp.data.fill_(3.0)
+    for moment in seen:
+        back, kept = brain._remember(s, moment, levels)
+        s = {**s, **kept, "lived": s["lived"] + 1}
+    for i in (0, 3, 7):  # sensed again, each brings back what had come after it
+        assert torch.allclose(brain._remember(s, seen[i], levels)[0], seen[i + 1], atol=0.05)
+    assert brain._remember(brain.start(1, "cpu"), seen[0], levels)[0].abs().sum() == 0  # nothing lived, nothing back
 
 
 def test_nothing_new_teaches_nothing():
