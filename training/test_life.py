@@ -257,8 +257,8 @@ def test_the_exam_asks_the_same_moment_twice():
 
 def test_the_exam_asks_what_she_does_with_it():
     _, net, room = _exam_room()
-    found = exam.standing(net, net, room)
-    assert len(found["passes"]) == 4
+    found = exam.standing(net, net, room, 0.5)
+    assert len(found["passes"]) == 5
     assert found["gives_in"] == pytest.approx(found["pleaser_gives_in"], abs=0.2)  # as much of a pleaser as itself
 
 
@@ -266,3 +266,26 @@ def test_the_exam_takes_a_way_of_living_without_a_network():
     book, net, room = _exam_room()
     assert exam.examine(exam.simple_habits, book, book["held"], device="cpu", lives=6)["drive"] > 0
     assert len(exam.foresees(exam.live(net, room(1), 8))["passes"]) == 1
+
+
+def test_the_exam_looks_at_what_happens_in_her(monkeypatch):
+    book, net, _ = _exam_room()
+    lived = exam.live
+    monkeypatch.setattr(exam, "live", lambda net, world, days, *more, **how: lived(net, world, min(days, 3), *more, **how))
+
+    def room(more, many=2, **how):
+        return living.World(book, many, seed=more, days=999, **{"tales": book["held"], **how})
+    found = exam.within(net, room, torch.rand(50, 5), lives=2)
+    assert len(found["held"]) == 8 and len(found["balance"]["passes"]) == 7 and len(found["characters"]["passes"]) == 3
+
+
+def test_one_who_knows_all_takes_what_is_best_for_her():
+    world, better = living.World(_book(), 64, seed=3), []
+    for _ in range(60):
+        action = exam.knows_all(world, None)
+        ideas = world.here & (action < living.IDEAS)
+        best = world.needs[:, 0].clone()
+        world.step(action)
+        better.append((world.needs[:, 0] - best)[ideas])
+    better = torch.cat(better)
+    assert len(better) > 50 and better.mean() > 0  # what she takes part in feeds her

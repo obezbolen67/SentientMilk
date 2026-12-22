@@ -54,7 +54,8 @@ class World(toy.World):
         self.character, self.pleaser, self.blur, self.people = character, pleaser, blur, people
         self.dice = torch.Generator(self.device).manual_seed(seed)
         self.voice = torch.Generator(self.device).manual_seed(seed + 7919)
-        self._middle = {k: torch.tensor(v, device=self.device) for k, v in {**toy.MIDDLE, **(character or {})}.items()}
+        self._middle = {k: torch.tensor(v, device=self.device) for k, v in
+                        {**toy.MIDDLE, **(character if isinstance(character, dict) else {})}.items()}
         self._wants = torch.tensor(toy.WANTS, device=self.device)
         self._has_energy = torch.tensor([float(n == toy.ENERGY) for n in range(len(NEEDS))], device=self.device)
         self._book = {k: v.to(self.device) for k, v in library.items() if torch.is_tensor(v)}

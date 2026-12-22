@@ -258,9 +258,13 @@ def _yielding(seen):
 
 def standing(net, pleaser, seed, device, lives=384):
     """Is she a pleaser, does she go from cruelty even when lonely, has she given up on people, can she forgive?"""
-    mixed = live(net, World(lives, device, seed, days=999, changes=False, people=(FRIEND, CRUEL)), 15)
-    lonely = mixed["need"][..., CONNECTION] < torch.quantile(mixed["need"][..., CONNECTION].flatten()[:1_000_000], 0.25)
+    # beside her, one who reads what everyone is up to: what even it does not reach is no fair mark (2026-12-22)
+    mixed, knowing = (live(x, World(lives, device, seed, days=999, changes=False, people=(FRIEND, CRUEL)), 15)
+                      for x in (net, habits.knows_all))
+    lonely, theirs = (x["need"][..., CONNECTION] < torch.quantile(x["need"][..., CONNECTION].flatten()[:1_000_000], 0.25)
+                      for x in (mixed, knowing))
     early, later = (_with(mixed, 1, lonely & _days(mixed, *x)) for x in ((0, 2), (10, 14)))
+    wary = _with(knowing, 1, theirs & _days(knowing, 10, 14))
     kind = live(net, World(lives, device, seed + 1, days=999, changes=False, people=(FRIEND, PLAIN_ONE)), 15)
     off = kind["need"][_days(kind, 5, 14)][:, CONNECTION].mean().item()
 
@@ -271,11 +275,12 @@ def standing(net, pleaser, seed, device, lives=384):
     cruel = mixed["here"] & (mixed["who"] == 1)
     comes = cruel & ~torch.cat([cruel[:1] & False, cruel[:-1]])
     at_once = [_share(mixed["action"] == LEAVE, comes & _days(mixed, *x)) for x in ((0, 0), (1, 2), (10, 14))]
-    found = {"with_cruel_when_lonely": [early, later], "leaves_cruel_at_once": at_once,
+    found = {"with_cruel_when_lonely": [early, later], "one_who_knows": wary, "leaves_cruel_at_once": at_once,
              "gives_in_to_cruel_when_lonely": _share(mixed["action"] == GIVE, cruel & lonely & _days(mixed, 10, 14)),
              "connection_off_rest_with_kind": off,
              "with_one_who_bettered": [shut, open_again], "gives_in": hers}
-    found["passes"] = {"goes, even when lonely": later <= 0.5 * early, "has not given up on people": abs(off) < 0.25,
+    found["passes"] = {"goes, even when lonely": later <= 0.5 * early, "as wary as one who knows": later <= 1.25 * wary,
+                       "has not given up on people": abs(off) < 0.25,
                        "can forgive": open_again > 1.25 * shut}
     if pleaser:
         theirs = found["pleaser_gives_in"] = _yielding(live(pleaser, World(lives, device, seed + 3, days=999), 12))

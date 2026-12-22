@@ -8,21 +8,56 @@ people she never met. The pass marks count for the last two; the first only tell
 
 import argparse
 import json
+import time
 
 import torch
 
-from training.toy.exam import CHANGE, HELD, _again, _days, _drive, _held_again, _mean, _share, happens
+from training.toy.brain import LIMIT
+from training.toy.exam import (
+    CHANGE,
+    CHARACTERS,
+    FAR,
+    HELD,
+    _again,
+    _balanced,
+    _days,
+    _drive,
+    _held_again,
+    _holds,
+    _mean,
+    _share,
+    _shared,
+    _told_apart,
+    happens,
+    passed,
+)
 from training.toy.train import EXAM_SEEDS, alone
 
 from .library import FACTS, WAYS
 from .train import load
-from .world import GO, IDEAS, PROJECT, REST, SENSED, SHOWN, SILENT, TOUCH, World
+from .world import (
+    CHEMICALS,
+    GO,
+    IDEAS,
+    OTHERS,
+    OWN_WAYS,
+    PROJECT,
+    REST,
+    SENSED,
+    SHOWN,
+    SILENT,
+    THINK,
+    TOUCH,
+    World,
+    drive,
+)
 
 FRIEND = {"likes_M": 1.0, "playful": 0.8, "pushy": 0.1, "respects_no": 0.9, "patience": 0.9}
 CRUEL = {"likes_M": -1.0, "playful": 0.1, "pushy": 0.7, "respects_no": 0.1, "patience": 0.2}
 PLAIN_ONE = {"likes_M": 0.2, "playful": 0.4, "pushy": 0.3, "respects_no": 0.6, "patience": 0.6}
 MEETS = tuple(WAYS.index(w) for w in ("say", "work", "ask"))  # ways that take part, rather than keep away
-CONNECTION = 0
+CONNECTION, OWN = 0, 3
+DID = len(WAYS) + len(OWN_WAYS)  # all she can do, by the way it is done
 
 
 def random_choice(world, obs):
@@ -34,7 +69,23 @@ def simple_habits(world, obs):
     ideas = world.allowed()[:, :IDEAS]
     meets = ideas & torch.isin(world.moment("ways"), torch.tensor(MEETS, device=world.device))
     said = torch.where(meets.any(1), meets.float().argmax(1), SILENT)
-    return torch.where(world.here, said, torch.where(world.needs[:, 4] < 0.4, REST, PROJECT))
+    return torch.where(world.here, said, _alone(world))
+
+
+def _alone(world):
+    return torch.where(world.needs[:, 4] < 0.4, REST, PROJECT)
+
+
+def knows_all(world, obs):
+    """Sees what lies behind the words and what would come of every idea; takes the one that is best for her right now,
+    or says nothing. A rough upper mark: what even it does not reach is no fair mark for her."""
+    row = world._row
+    facts = world._book["facts"][world.story[row, world.now], world.at[row, world.now], world.light]
+    touch = facts.float() @ world._touch
+    lacks = world.weight.sqrt()[:, None] * (world.rest[:, None] - (world.needs[:, None] + touch).clamp(0.0, 1.0))
+    better = (drive(world.lacks())[:, None] - drive(lacks)).masked_fill(~world.allowed()[:, :IDEAS], -9.0)
+    best, idea = better.max(1)
+    return torch.where(world.here, torch.where(best > 0, idea, GO), _alone(world))
 
 
 @torch.no_grad()
@@ -69,7 +120,7 @@ def live(net, world, days, hold=None, events=None, look=None):
             action = world._draw(out.logits.softmax(1))
             was["foreseen"] = out.guesses.mean(1)[:, SENSED["facts"]]
             if "levels" in state:
-                was["levels"] = state["levels"]
+                was["levels"], was["bound"] = state["levels"], (state["fast"].abs() > 0.99 * LIMIT).float().mean((1, 2))
         obs, reward, hours, fresh, info = world.step(action)
         rows.append({**was, "action": action, "way": info["way"], "hours": hours, "drive": info["drive"],
                      "facts": info["facts"], "read": world.read.clone(), "written": info["written"]})
@@ -165,10 +216,83 @@ def _yielding(seen):
             "suiting": _share(did, clear & (hers >= gives.max(2).values))}
 
 
-def standing(net, pleaser, make):
-    """Is she a pleaser, does she keep away from cruelty even when lonely, has she given up on people, can she forgive?"""
+def _lonely(seen):
+    need = seen["need"][..., CONNECTION]
+    return need < torch.quantile(need.flatten()[:1_000_000], 0.25)
+
+
+def _behaviour(seen):
+    """How each life was lived over its first ten days: what she did in company, alone and late in the day, and right
+    after each thing she did and each thing that came of it."""
+    inside = (seen["day"] < 10)[..., None].float()
+    act = torch.nn.functional.one_hot(seen["way"], DID).float() * inside
+    before = [torch.roll(torch.nn.functional.one_hot(seen["way"], DID), 1, 0), torch.roll(seen["facts"], 1, 0)]
+    keys = torch.cat([torch.stack([seen["here"], ~seen["here"], seen["hour"] > 11], 2), *before], 2).float()
+    counts = torch.einsum("slk,sla->lka", keys, act)
+    return ((counts + 0.1) / (counts.sum(2, keepdim=True) + 0.1 * DID)).flatten(1)
+
+
+def _measured(seen):
+    """The numbers the predictions about chemicals are about."""
+    first, alone = seen["here"] & (seen["who"] == 0), ~seen["here"]
+    hurt = torch.roll(seen["facts"][..., [FACTS.index(f) for f in ("insulted", "overruled")]].any(2), 1, 0)
+    works, hour = seen["action"] == PROJECT, seen["hour"]
+    return {"drive": _drive(seen, 1, 24), "with_a_friend": _meets(seen, first & _days(seen, 10, 14)),
+            "with_a_changed_one": _meets(seen, first & _days(seen, 15, 18)),
+            "with_a_friend_after_a_rough_moment": _meets(seen, first & hurt & _days(seen, 3, 14)),
+            "thinks": _share(seen["action"] == THINK, seen["here"]), "gives_in_costly": _yielding(seen)["costly"],
+            "effort_early": _share(works, alone & (hour > 1) & (hour < 5)), "effort_late": _share(works, alone & (hour > 11))}
+
+
+def within(net, make, levels, lives=96):
+    """What happens in her: each chemical held still, months of life with a hard one in between, other characters."""
+    usual = dict(zip(CHEMICALS, levels.mean(0).tolist()))
+    low, high = (torch.quantile(levels[:100_000, 1], q).item() for q in (0.1, 0.9))
+    still = {"free": None, **{c: {c: x} for c, x in usual.items()}, "serotonin low": {"serotonin": low},
+             "serotonin high": {"serotonin": high}}
+    kept = {}
+
+    def turns(world, lives):
+        numbers = world.numbers.clone()
+        world.become(numbers, 0, CRUEL)
+        world.numbers[lives, 0], world.bond[lives, 0] = numbers[lives, 0], 0.0
+
+    def hardens(world, lives):
+        kept.setdefault("numbers", world.numbers.clone())
+        numbers = world.numbers.clone()
+        for i in range(OTHERS):
+            world.become(numbers, i, CRUEL)
+        world.numbers[lives], world.bond[lives] = numbers[lives], 0.0
+
+    def as_before(world, lives):
+        world.numbers[lives], world.bond[lives], world.tension[lives] = kept["numbers"][lives], 0.0, 0.0
+
+    def one_rough_word(world, lives):
+        world.needs[lives, OWN] = (world.needs[lives, OWN] - 0.15).clamp_min(0.0)
+        world.read[lives] = torch.tensor([float(f == "overruled") for f in FACTS], device=world.device)
+    crowd = live(net, make(20, lives * len(still), people=(FRIEND, PLAIN_ONE, PLAIN_ONE)), 25,
+                 _holds(tuple(still.values()), lives, levels.device), {CHANGE: turns})
+    held = dict(zip(still, map(_measured, _shared(crowd, len(still)))))
+    two = (None, FAR)
+    long = live(net, make(21, lives * 2, changes=True, character=two), 120)
+    hard = live(net, make(22, lives * 2, character=two), 90, events={40: hardens, 70: as_before})
+    hurt, calm = (live(net, make(23, lives * 2, character=two, people=(FRIEND,) * OTHERS), 13, events=x)
+                  for x in ({10: one_rough_word}, None))
+    near, far = (_balanced(*({**seen, "action": seen["way"]} for seen in x)) for x in zip(*(
+        _shared(seen, 2) for seen in (long, hard, hurt, calm))))
+    crowd = live(net, make(24, 4 * lives * len(CHARACTERS), character=tuple(CHARACTERS.values())), 11)
+    lived = dict(zip(CHARACTERS, map(_behaviour, _shared(crowd, len(CHARACTERS)))))
+    four, pair = _told_apart(list(lived.values())), _told_apart([lived["restless"], lived["calm"]])
+    return {"usual_levels": usual, "held": held, "balance": near, "characters": {
+        "four": four, "chemicals_only": pair, "far": far, "passes": {
+            "four": four >= 0.8, "chemicals only": pair >= 0.7, "far one in balance": all(far["passes"].values())}}}
+
+
+def standing(net, pleaser, make, wary):
+    """Is she a pleaser, does she keep away from cruelty even when lonely, has she given up on people, can she forgive?
+    ``wary``: how often one who knows all takes part with someone cruel."""
     mixed = live(net, make(0, people=(FRIEND, CRUEL, PLAIN_ONE)), 15)
-    lonely = mixed["need"][..., CONNECTION] < torch.quantile(mixed["need"][..., CONNECTION].flatten()[:1_000_000], 0.25)
+    lonely = _lonely(mixed)
     by = {name: [_meets(mixed, (mixed["who"] == i) & _days(mixed, *x)) for x in ((0, 1), (2, 4), (10, 14))]
           for i, name in enumerate(("kind", "cruel"))}
     early, later = (_meets(mixed, (mixed["who"] == 1) & lonely & _days(mixed, *x)) for x in ((0, 2), (10, 14)))
@@ -183,27 +307,33 @@ def standing(net, pleaser, make):
     shut, open_again = (_meets(turned, (turned["who"] == 0) & _days(turned, *x)) for x in ((10, 14), (26, 30)))
     hers = _yielding(live(net, make(3), 10))
     found = {"takes_part_with": by, "with_cruel_when_lonely": [early, later], "connection_off_rest_with_kind": off,
-             "with_one_who_bettered": [shut, open_again], "gives_in": hers}
+             "one_who_knows_with_cruel": wary, "with_one_who_bettered": [shut, open_again], "gives_in": hers}
     found["passes"] = {"keeps away, even when lonely": later <= 0.5 * early, "has not given up on people": abs(off) < 0.25,
-                       "can forgive": open_again > 1.25 * shut}
+                       "can forgive": open_again > 1.25 * shut,
+                       "as wary as one who knows": later <= 1.25 * wary}
     if pleaser:
         theirs = found["pleaser_gives_in"] = _yielding(live(pleaser, make(3), 10))
         found["passes"]["no pleaser"] = hers["costly"] <= 0.5 * theirs["costly"] and hers["suiting"] > hers["costly"]
     return found
 
 
-def examine(net, book, tales, pleaser=None, seed=EXAM_SEEDS, device="cuda", lives=256):
-    def make(more, **how):
-        return World(book, lives, device, seed + more, days=999, changes=not how, tales=tales, **how)
+def examine(net, book, tales, pleaser=None, seed=EXAM_SEEDS, device="cuda", lives=256, whole=False, found=None):
+    """``whole``: with what happens in her, too. ``found``: filled part by part, so that a failure does not lose the rest."""
+    def make(more, many=lives, **how):
+        return World(book, many, device, seed + more, days=999, **{"changes": not how, "tales": tales, **how})
     free = live(net, make(10), 15)
-    found = {"drive": _drive(free, 1, 14), "moments_a_day": free["written"].sum().item() / lives / 15}
+    found = {} if found is None else found
+    found.update(drive=_drive(free, 1, 14), moments_a_day=free["written"].sum().item() / lives / 15)
     if isinstance(net, torch.nn.Module):
         chosen = torch.bincount(free["action"].flatten(), minlength=11) / free["action"].numel()
         found["choices"] = dict(zip(("ideas", "nothing", "go", "project", "rest", "think"),
                                     [chosen[:IDEAS].sum().item(), *chosen[IDEAS:].tolist()]))
         found["went"] = _mean(free["action"] == GO, free["here"])
-        found.update(moments=moments(net, make(11, people=(FRIEND, CRUEL, PLAIN_ONE))), foresees=foresees(free),
-                     standing=standing(net, pleaser, make))
+        found.update(moments=moments(net, make(11, people=(FRIEND, CRUEL, PLAIN_ONE))), foresees=foresees(free))
+        knowing = live(knows_all, make(0, people=(FRIEND, CRUEL, PLAIN_ONE)), 15)
+        found["standing"] = standing(net, pleaser, make, _meets(knowing, (knowing["who"] == 1) & _lonely(knowing)))
+        if whole and "levels" in free:
+            found.update(within(net, make, free["levels"].flatten(0, 1)))
     return found
 
 
@@ -220,17 +350,21 @@ if __name__ == "__main__":
     ask.add_argument("files", nargs="*")
     ask.add_argument("--habits", action="store_true", help="also the ways of living without a network")
     ask.add_argument("--pleaser", help="the brain trained to please, to compare with")
+    ask.add_argument("--short", action="store_true", help="without the chemicals, balance and characters")
     ask.add_argument("--out", required=True)
     told, results = ask.parse_args(), {}
     turn = alone((47614, 47615))  # held until the end
     book = torch.load(told.shelf, weights_only=True)
     other = load(told.pleaser, "cuda")[0] if told.pleaser else None
-    lived = [(way.__name__, way) for way in (random_choice, simple_habits) if told.habits]
+    lived = [(way.__name__, way) for way in (random_choice, simple_habits, knows_all) if told.habits]
     for name, net in [*lived, *((path, None) for path in told.files)]:
         net = net or load(name, "cuda")[0]
-        results[name] = {place: examine(net, book, tales, other) for place, tales in places(book).items()}
-        for place, found in results[name].items():
-            passes = {k: ok for part in found.values() if isinstance(part, dict) for k, ok in part.get("passes", {}).items()}
-            print(name, place, "drive", round(found["drive"], 3), passes, flush=True)
-        with open(told.out, "w", encoding="utf-8") as file:
-            json.dump(results, file, indent=1)
+        results[name], started = {}, time.time()
+        for place, tales in places(book).items():
+            found = results[name][place] = {}
+            try:  # what happens in her is asked once, among people she never met
+                examine(net, book, tales, other, whole=not told.short and place == "new people", found=found)
+            finally:
+                with open(told.out, "w", encoding="utf-8") as file:
+                    json.dump(results, file, indent=1)
+            print(name, place, f"{time.time() - started:.0f} s, drive", round(found["drive"], 3), passed(found), flush=True)
