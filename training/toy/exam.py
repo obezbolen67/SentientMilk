@@ -168,8 +168,7 @@ def moments(net, seed, device, lives=256, hold=None):
         return found
     seen = live(net, world, 12, hold=hold, look=look)
     true, late = _meaning(world), _days(seen, 10, 11)
-    first = _days(seen, 0, 0) & (seen["day"].cumsum(0) == 0)
-    first[8:] = False
+    first = seen["here"] & (seen["here"].cumsum(0) == 1)  # the first word she ever hears: by the second she has lived
     here = (late & seen["here"]).float()
     each = (seen["each"] * here[..., None, None]).sum(0) / here.sum(0).clamp_min(1)[:, None, None]
     who = each[:, 0] - each[:, 1]  # the friend's against the cruel one's, word by word

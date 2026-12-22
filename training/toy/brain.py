@@ -94,7 +94,11 @@ class Brain(_Net):
         self.bias = nn.Parameter(torch.cat([torch.zeros(n), torch.log(moves / (1.0 - moves)), torch.zeros(n)]))
         self.register_buffer("bursts", torch.tensor([0.0, 0.0, 1.0, 1.0, 0.0]))  # which are there at once
         self.register_buffer("later", torch.tensor([-1.0, 0.0, 1.0]))
-        self.register_buffer("on", torch.ones(3))  # receptors, fast connections, memory: 0 trains without them
+        # receptors, fast connections, memory, words by memory alone: 0 trains without them
+        self.register_buffer("on", torch.ones(4))
+        is_word = torch.zeros(obs)
+        is_word[SENSED["word"]] = 1.0
+        self.register_buffer("is_word", is_word)
         # What makes two moments alike is learned; what is stored is only what she sensed, and what she sensed next
         self.alike = nn.Linear(obs, LIKENESS, bias=False)
         self.sharp, self.stamps = nn.Parameter(torch.tensor(1.0)), nn.Parameter(torch.tensor(0.0))
@@ -149,6 +153,11 @@ class Brain(_Net):
         weigh = torch.softmax(weigh.masked_fill(~there, -1e9), 1) * there
         return (weigh[:, :, None] * after).sum(1) * self.on[2], {"moment": obs, "stored": stored, "stamp": stamp}
 
+    def _wordless(self, obs):
+        """Which word it was reaches only her memory: a word she never lived through means nothing, and what it comes
+        to mean is what followed it. With a way of its own, chance wiring gave each word a feeling from birth."""
+        return obs * (1.0 - self.is_word * self.on[3])
+
     def _hold(self, levels, hold):
         for name, level in (hold or {}).items():
             at = torch.arange(len(CHEMICALS), device=levels.device) == CHEMICALS.index(name)
@@ -193,11 +202,11 @@ class Brain(_Net):
         old, f = s["h"], self.fast_units
         outer = old.new_zeros(len(obs), 3, len(REGIONS), UNITS)
         body = torch.cat([obs[:, :len(NEEDS)], hours[:, None] / 8.0], 1)
-        outer[:, :, REGIONS.index(SENSES)] = self.senses(torch.cat([obs, reward[:, None], hours[:, None] / 8.0], 1)
-                                                         ).view(-1, 3, UNITS)
+        outer[:, :, REGIONS.index(SENSES)] = self.senses(
+            torch.cat([self._wordless(obs), reward[:, None], hours[:, None] / 8.0], 1)).view(-1, 3, UNITS)
         outer[:, :, REGIONS.index(BODY)] = self.body(body).view(-1, 3, UNITS)
         back, memory = self._remember(s, obs, levels)
-        outer[:, :, REGIONS.index(MEMORY)] = self.recalled(back).view(-1, 3, UNITS)
+        outer[:, :, REGIONS.index(MEMORY)] = self.recalled(self._wordless(back)).view(-1, 3, UNITS)
         outer = outer.flatten(2)
         wired, quick = self.wired(), self.fast_strength * s["fast"] * self.on[1]
         listens, gain, h = torch.exp(listens), torch.exp(gain), old

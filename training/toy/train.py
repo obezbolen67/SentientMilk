@@ -56,13 +56,13 @@ def alone():
 
 def make(kind):
     """``brain``, ``plain``, or a brain trained without a part: ``brain-receptors``, ``brain-fast``, ``brain-both``,
-    ``brain-memory``."""
+    ``brain-memory``, or ``brain-words``: words then reach her senses too, not her memory alone."""
     brain = Brain(OBS, len(ACTIONS))
     if kind == "plain":
         return matched_plain(brain)
     without = kind.partition("-")[2]
-    assert without in ("", "receptors", "fast", "both", "memory")
-    for i, parts in enumerate((("receptors", "both"), ("fast", "both"), ("memory",))):
+    assert without in ("", "receptors", "fast", "both", "memory", "words")
+    for i, parts in enumerate((("receptors", "both"), ("fast", "both"), ("memory",), ("words",))):
         brain.on[i] = without not in parts
     return brain
 

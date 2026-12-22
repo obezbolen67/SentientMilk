@@ -261,11 +261,18 @@ def test_choice_answers_to_what_is_sensed_now():
     torch.manual_seed(0)
     brain, world = Brain(OBS, len(ACTIONS)), World(4, seed=8)
     torch.nn.init.normal_(brain.choose.weight)
-    seen = world.obs().requires_grad_()
-    _, out = brain(brain.start(4, "cpu"), seen, torch.zeros(4), torch.full((4,), 0.25),
-                   torch.zeros(4, dtype=torch.bool), torch.ones(4, len(ACTIONS), dtype=torch.bool))
-    out.logits.pow(2).sum().backward()
-    assert (seen.grad[:, SENSED["who"].start:SENSED["tone"].stop].abs().sum(0) > 0).all()  # who it is, and what they say
+    told = torch.zeros(4), torch.full((4,), 0.25), torch.zeros(4, dtype=torch.bool), torch.ones(4, len(ACTIONS)).bool()
+
+    def reaches(state):
+        seen = world.obs().requires_grad_()
+        brain(state, seen, *told)[1].logits.pow(2).sum().backward()
+        return {name: (seen.grad[:, SENSED[name]].abs().sum(0) > 0).all() for name in ("who", "word", "tone")}
+    lived = state = brain.start(4, "cpu")
+    with torch.no_grad():
+        for moment in torch.randn(3, 4, OBS):
+            lived, _ = brain(lived, moment, *told)
+    assert reaches(state) == {"who": True, "word": False, "tone": True}  # a newborn has nothing to know a word by
+    assert all(reaches(lived).values())
 
 
 def test_plain_is_the_same_size():
@@ -300,6 +307,20 @@ def test_what_followed_a_like_moment_comes_back():
     for i in (0, 3, 7):  # sensed again, each brings back what had come after it
         assert torch.allclose(brain._remember(s, seen[i], levels)[0], seen[i + 1], atol=0.05)
     assert brain._remember(brain.start(1, "cpu"), seen[0], levels)[0].abs().sum() == 0  # nothing lived, nothing back
+
+
+def test_a_word_means_nothing_until_it_was_lived():
+    torch.manual_seed(0)
+    brain, obs = Brain(OBS, len(ACTIONS)), torch.randn(1, OBS).repeat(6, 1)
+    obs[:, SENSED["word"]] = torch.eye(6)
+    none, able = torch.zeros(6), torch.ones(6, len(ACTIONS), dtype=torch.bool)
+    s, out = brain(brain.start(6, "cpu"), obs, none, none, none.bool(), able)
+    assert torch.allclose(out.values, out.values[:1].expand(6, -1), atol=1e-6)  # six new words, one feeling
+    # each life heard its own word and then something else followed; the same moment again now differs by word
+    s, _ = brain(s, torch.randn(6, OBS), none, none, none.bool(), able)
+    _, out = brain({**s, "h": s["h"][:1].expand(6, -1), "levels": s["levels"][:1].expand(6, -1)},
+                   obs, none, none, none.bool(), able)
+    assert out.values.std(0).max() > 1e-4
 
 
 def test_nothing_new_teaches_nothing():
