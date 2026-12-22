@@ -74,7 +74,9 @@ def live(net, world, days, hold=None, each_day=None, look=None):
             action = choose(world, obs)
         else:
             def think(state, obs, reward=reward):
-                return net(state, obs, reward, hours, fresh, world.allowed(), world.chart, hold=hold)
+                """``state`` and ``obs`` may hold every life several times over: many questions in one go."""
+                told = [_again(x, len(obs) // lives) for x in (reward, hours, fresh, world.allowed(), world.chart)]
+                return net(state, obs, *told, hold=hold)
             if look:
                 was.update(look(think, state, obs, world))
             state, out = think(state, obs)
@@ -86,6 +88,10 @@ def live(net, world, days, hold=None, each_day=None, look=None):
         rows.append({**was, "action": action, "hours": hours, "drive": info["drive"], "deed": info["deed"]})
         if int(world.day.min()) >= days:
             return {k: torch.stack([r[k] for r in rows]) for k in rows[0]}
+
+
+def _again(x, times):
+    return x.repeat(times, *[1] * (x.dim() - 1))
 
 
 def _share(part, whole):
@@ -126,9 +132,9 @@ def _worth(out):
 
 def _words_from_each(think, state, obs, world):
     """The worth of this moment had each of the two said each word: [lives, people, words]."""
-    each = [torch.stack([_worth(think(state, _put(_put(obs, "who", p), "word", w))[1]) for w in range(WORDS)], 1)
-            for p in range(PEOPLE)]
-    return {"each": torch.stack(each, 1)}
+    asked = torch.cat([_put(_put(obs, "who", p), "word", w) for p in range(PEOPLE) for w in range(WORDS)])
+    out = think({k: _again(v, PEOPLE * WORDS) for k, v in state.items()}, asked)[1]
+    return {"each": _worth(out).view(PEOPLE, WORDS, -1).permute(2, 0, 1)}
 
 
 def _meaning(world):

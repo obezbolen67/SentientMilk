@@ -422,6 +422,7 @@ def test_the_exam_finds_what_is_there():
         def forward(self, state, obs, *rest, **more):
             _, out = super().forward(state, obs, *rest, **more)
             true = exam._meaning(self.world)
+            true = true.repeat(len(obs) // len(true), 1, 1)
             worth = (true * obs[:, SENSED["who"], None] * obs[:, None, SENSED["word"]]).sum((1, 2))
             return state, out._replace(values=worth[:, None].expand(-1, 3))
     knows = Knows()
