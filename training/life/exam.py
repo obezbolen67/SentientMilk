@@ -11,7 +11,7 @@ import json
 
 import torch
 
-from training.toy.exam import CHANGE, HELD, _again, _days, _drive, _mean, _share
+from training.toy.exam import CHANGE, HELD, _again, _days, _drive, _held_again, _mean, _share
 from training.toy.train import EXAM_SEEDS, alone
 
 from .library import FACTS, WAYS
@@ -64,7 +64,7 @@ def live(net, world, days, hold=None, each_day=None, look=None):
             def think(state, obs, reward=reward):
                 times = len(obs) // lives
                 told = [_again(x, times) for x in (reward, hours, fresh, *given)]
-                return net(state, obs, *told, hold=hold)
+                return net(state, obs, *told, hold=_held_again(hold, times))
             if look:
                 was.update(look(think, state, obs, world))
             state, out = think(state, obs)

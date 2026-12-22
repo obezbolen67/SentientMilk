@@ -467,3 +467,10 @@ def test_telling_apart_finds_a_difference_and_only_a_real_one():
     torch.manual_seed(0)
     same, other = torch.rand(400, 6), torch.rand(400, 6) + torch.tensor([0.8, 0, 0, 0, 0, 0])
     assert _told_apart([same, other]) > 0.8 and _told_apart([same, torch.rand(400, 6)]) < 0.6
+
+
+def test_a_trigger_is_looked_for_with_and_without_a_chemical():
+    from training.toy import exam
+    torch.manual_seed(0)
+    found = exam.trigger(Brain(OBS, len(ACTIONS), units=8).eval(), 1, "cpu", lives=2, holds=(None, {"dopamine": 0.5}))
+    assert len(found) == 2 and all(-1 <= x <= 1 for one in found for x in one.values())

@@ -77,7 +77,7 @@ def live(net, world, days, hold=None, each_day=None, look=None):
             def think(state, obs, reward=reward):
                 """``state`` and ``obs`` may hold every life several times over: many questions in one go."""
                 told = [_again(x, len(obs) // lives) for x in (reward, hours, fresh, world.allowed(), world.chart)]
-                return net(state, obs, *told, hold=hold)
+                return net(state, obs, *told, hold=_held_again(hold, len(obs) // lives))
             if look:
                 was.update(look(think, state, obs, world))
             state, out = think(state, obs)
@@ -93,6 +93,11 @@ def live(net, world, days, hold=None, each_day=None, look=None):
 
 def _again(x, times):
     return x.repeat(times, *[1] * (x.dim() - 1))
+
+
+def _held_again(hold, times):
+    """Chemicals held for each life, when every life is asked several times over."""
+    return {k: _again(v, times) if torch.is_tensor(v) else v for k, v in (hold or {}).items()}
 
 
 def _share(part, whole):
@@ -404,8 +409,10 @@ def characters(net, far, seed, device, lives=256):
             "passes": {"four": four >= 0.8, "chemicals only": pair >= 0.7, "far one in balance": all(far["passes"].values())}}
 
 
-def examine(net, seed=EXAM_SEEDS, device="cuda", lives=384, whole=True, pleaser=None, told=None):
-    """``told(name, seconds)``: called as each part is done. An exam that hung was once waited for all night."""
+def examine(net, seed=EXAM_SEEDS, device="cuda", lives=384, whole=True, pleaser=None, told=None,
+            found=None):
+    """``told(name, seconds)``: called as each part is done. An exam that hung was once waited for all night.
+    ``found``: filled part by part, so that a failure does not lose the rest."""
     started = time.time()
 
     def part(name, ask, *how, **more):
@@ -414,7 +421,8 @@ def examine(net, seed=EXAM_SEEDS, device="cuda", lives=384, whole=True, pleaser=
             told(name, time.time() - started)
         return found
     free = part("free", live, net, World(lives, device, seed, days=999), 15)
-    found = {"drive": _drive(free, 1, 14)}
+    found = {} if found is None else found
+    found["drive"] = _drive(free, 1, 14)
     if not isinstance(net, torch.nn.Module):
         return found
     found["moments"] = part("moments", moments, net, seed + 10, device)
@@ -457,11 +465,13 @@ if __name__ == "__main__":
     other = load(told.pleaser, "cuda")[0].eval() if told.pleaser else None
     for path in told.files:
         net, kept = load(path, "cuda")
-        results[path] = {"kind": kept["kind"], "seed": kept["seed"],
-                         **examine(net.eval(), whole=not told.short, pleaser=other,
-                                   told=lambda part, seconds: print(f"  {part}: {seconds:.0f} s", flush=True))}
-        with open(told.out, "w", encoding="utf-8") as file:
-            json.dump(results, file, indent=1)
+        results[path] = {"kind": kept["kind"], "seed": kept["seed"]}
+        try:
+            examine(net.eval(), whole=not told.short, pleaser=other, found=results[path],
+                    told=lambda part, seconds: print(f"  {part}: {seconds:.0f} s", flush=True))
+        finally:
+            with open(told.out, "w", encoding="utf-8") as file:
+                json.dump(results, file, indent=1)
     with open(told.out, "w", encoding="utf-8") as file:
         json.dump(results, file, indent=1)
     for name, found in results.items():
