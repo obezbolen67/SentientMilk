@@ -12,7 +12,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .world import CHEMICALS, NEEDS, drive
+from .world import CHEMICALS, ENERGY, NEEDS, SENSED, drive
 
 REGIONS = ("thalamus", "cortex", "hypothalamus", "holding", "valuing", "cingulate", "striatum")
 UNITS = 48
@@ -68,7 +68,7 @@ class _Net(nn.Module):
 
     def guessed(self, regions, obs):
         """What she took to come next, from what she did (told in ``obs``): one guess each, [lives, 5, obs]."""
-        did = obs[:, 10:10 + self.actions]
+        did = obs[:, SENSED["did"]]
         return self.guess(torch.cat([regions, did], 1)).view(-1, GUESSERS, self.obs)
 
 
@@ -142,10 +142,10 @@ class Brain(_Net):
         unsure = torch.tanh(100.0 * self.burst[2].exp() * guesses.var(1).mean(1).detach()) * known
         slow = 1.0 - torch.exp(-hours / 24.0)
         good = s["good"] + slow * (torch.tanh(reward) - s["good"])
-        met = s["met"] + slow * (torch.exp(-4.0 * drive(obs[:, :3])) - s["met"])
+        met = s["met"] + slow * (torch.exp(-4.0 * drive(obs[:, SENSED["lacks"]])) - s["met"])
         tired = torch.where(hours > 4.0, 0.1 * s["tired"],
                             s["tired"] + (1 - s["tired"]) * (1 - torch.exp(-hours / 14.0)))
-        source = torch.stack([0.5 + 0.1 * good, met, surprise, unsure, 0.7 * tired + 0.3 * obs[:, 2].clamp(0, 1)], 1)
+        source = torch.stack([0.5 + 0.1 * good, met, surprise, unsure, 0.7 * tired + 0.3 * obs[:, ENERGY].clamp(0, 1)], 1)
         told = 0.15 * torch.tanh(self.release(torch.cat([s["h"], s["levels"] - 0.5], 1)))
         # a burst is there at once; what is left of it clears by the hour
         clear = 1.0 - torch.exp(-hours[:, None] / self.clears)
