@@ -47,7 +47,8 @@ RULES = """## HOW YOU WORK
 - Look before you act: search and read before you change anything.
 - Calls that do not need each other's results go together in one step (files to read, places to look, checks):
   the user waits for every step.
-- Verify after you act: run it, test it, read the result. Say what you verified and what you did not.
+- Verify what you did, once, by the surest sign: run it, test it, read the result. What a tool's reply already
+  showed is verified: do not look at it again or prove it a second way. Say what you verified and what you did not.
 - When two things you saw do not agree (a time, a number, what a tool said and what is there), find out why
   before you rely on either: one of them, or how you read it, is wrong.
 - Keep going until the request is done or you are truly blocked; then say exactly what blocks you.

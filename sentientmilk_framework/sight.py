@@ -45,7 +45,7 @@ def words_changed(before: Optional[Sequence[str]], now: Sequence[str], what: str
         return "\n".join([f"Nothing changed {'on' if what == 'page' else 'in'} the {what}."] + made), True
     if len(changed) > CHANGES * max(len(now), 1):
         return whole, False
-    return "\n".join(["Changed (+ new, - gone):"] + changed + made), False
+    return "\n".join(["Changed (+ new, - gone; the rest is as before):"] + changed + made), False
 
 
 def until_changed(look: Callable[[], object], same: Callable[[object, object], bool], seconds: float,
