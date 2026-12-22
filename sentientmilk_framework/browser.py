@@ -32,9 +32,9 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
-from . import desktops, transport
+from . import desktops, sight, transport
 from .exceptions import BrainError
 from .toolkits import ToolError, ToolResult
 
@@ -429,6 +429,10 @@ class Tab:
         self.chooser = threading.Event()
         self.chooser_node: Optional[int] = None
         self.drag: Optional[dict] = None
+        # scenes of the latest views whose things are laid out evenly: id -> their slots, and the scene's middle
+        # then (a slot is found where the scene is now, though the page scrolled)
+        self.grids: Dict[str, Tuple[sight.Grid, Tuple[float, float]]] = {}
+        self.seeing = False  # the debug view "see what she sees" is drawn over the page
         self.labels: Dict[str, str] = {}  # id -> what it is ('button "Sign in"'), for approvals and replies
         self.seen: Optional[tuple] = None  # (document, lines) of the latest view: a reply says what changed
         self.pointer = (WINDOW[0] / 2, WINDOW[1] / 3)
@@ -1222,12 +1226,72 @@ class Browser:
         if data.get("gone"):
             raise ToolError(f"{part} is not on the page any more: view it again.")
         self._took(tab, data, frame)
-        data["text"] = self._in_frames(tab, data["text"], "view", full, boxes)
+        data["text"] = self._slots(tab, self._in_frames(tab, data["text"], "view", full, boxes),
+                                   data.get("layouts") or [], whole=not part)
         if find:
             data["text"] = _find(data["text"], find)
         if not frame:
             tab.title, tab.url = data["title"], data["url"]
+        self._sight(tab, data["text"])
         return data
+
+    @staticmethod
+    def _slots(tab: Tab, text: str, layouts: List[dict], whole: bool) -> str:
+        """A view with the slots of its scenes whose things are laid out evenly (a board, a grid of cells or
+        icons): the scene's line says its lattice, each thing's line its slot, and a step's target "e18 r3c5"
+        is a slot's middle, though nothing stands there."""
+        found: Dict[str, Tuple[sight.Grid, Tuple[float, float]]] = {}
+        slots: Dict[str, str] = {}
+        for layout in layouts:
+            frame = tuple(layout["box"])
+            grid = sight.laid_out([tuple(thing[1:]) for thing in layout["things"]], frame)
+            if grid is None:
+                continue
+            key = f"e{layout['id']}"
+            found[key] = (grid, ((frame[0] + frame[2]) / 2, (frame[1] + frame[3]) / 2))
+            wide, tall = grid.xs[1] - grid.xs[0], grid.ys[1] - grid.ys[0]
+            for number, left, top, right, bottom in layout["things"]:
+                place = grid.at((left + right) / 2, (top + bottom) / 2)
+                if place and right - left <= 1.5 * wide and bottom - top <= 1.5 * tall:
+                    slots[f"e{number}"] = sight.slot_name(*place)
+        tab.grids = found if whole else {**tab.grids, **found}
+        if not found:
+            return text
+        lines = []
+        for line in text.splitlines():
+            first = re.search(r"\be\d+\b", line)
+            key = first[0] if first else ""
+            if key in found and line.lstrip().startswith("scene "):
+                grid = found[key][0]
+                line += (f" · slots {grid.words()} of {grid.xs[1] - grid.xs[0]:.0f}x{grid.ys[1] - grid.ys[0]:.0f}, "
+                         f"r1c1 its top left: a target \"{key} r3c5\" is a slot's middle, empty or not")
+            elif key in slots:
+                line += f" in {slots[key]}"
+            lines.append(line)
+        return "\n".join(lines)
+
+    def _sight(self, tab: Tab, text: str) -> None:
+        """The debug view "see what she sees" (the brain's panel switches it): what she was given drawn over the
+        page for the user, its ids and their boxes and its scenes' slots; out of her pictures (_screenshot)."""
+        see = bool(self.brain.config.values().get("browser_see"))
+        if not see and not tab.seeing:
+            return
+        seen = None
+        if see:
+            ids = sorted({int(n) for n in re.findall(r"\be(\d+)\b", text) if n not in tab.where})
+            seen = {"ids": ids, "grids": [{"xs": list(grid.xs), "ys": list(grid.ys)} for grid, _ in tab.grids.values()]}
+        self._quietly(self._eval, tab, f"__milk.sight({json.dumps(seen)})")
+        tab.seeing = see
+
+    def _screenshot(self, tab: Tab, params: dict, timeout: float = 30.0, until=None) -> Optional[dict]:
+        """Page.captureScreenshot, without the debug view drawn over the page: that is the user's, not hers."""
+        if tab.seeing:
+            self._quietly(self._eval, tab, "__milk.veil(true)")
+        try:
+            return tab.wire.call("Page.captureScreenshot", params, tab.session, timeout, until=until)
+        finally:
+            if tab.seeing:
+                self._quietly(self._eval, tab, "__milk.veil(false)")
 
     def _head(self, tab: Tab) -> List[str]:
         lines = [f"{tab.name} · {tab.title or '(no title)'} · {tab.url}"]
@@ -1335,7 +1399,7 @@ class Browser:
         from PIL import Image
 
         self._shown_window(tab)
-        shot = tab.wire.call("Page.captureScreenshot", {"format": "png"}, tab.session)
+        shot = self._screenshot(tab, {"format": "png"})
         width, height = self._size(tab)
         with Image.open(io.BytesIO(base64.b64decode(shot["data"]))) as taken:
             picture = taken.convert("RGB")
@@ -1545,8 +1609,7 @@ class Browser:
             if tab.window is not None and tab.wire.call("Browser.getWindowBounds", {"windowId": tab.window}, None,
                                                         5)["bounds"].get("windowState") == "minimized":
                 return None
-            shot = tab.wire.call("Page.captureScreenshot", {"format": "jpeg", "quality": 70}, tab.session, 10,
-                                 until=tab.held)
+            shot = self._screenshot(tab, {"format": "jpeg", "quality": 70}, 10, until=tab.held)
             width, height = self._size(tab)
         except (CdpError, ToolError, KeyError, TypeError):
             return None
@@ -1887,9 +1950,9 @@ class Browser:
         self._shown_window(tab)
         size = tab.wire.call("Page.getLayoutMetrics", session=tab.session)["cssContentSize"]
         width, height = max(1, round(size["width"])), max(1, min(round(size["height"]), 16000))
-        shot = tab.wire.call("Page.captureScreenshot", {
+        shot = self._screenshot(tab, {
             "format": "jpeg", "quality": 80, "captureBeyondViewport": True,
-            "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1}}, tab.session, timeout=60)
+            "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1}}, 60)
         return transport.encode_image("data:image/jpeg;base64," + shot["data"], 2_000_000)
 
     # ============== Steps ==============
@@ -1899,6 +1962,9 @@ class Browser:
         target = str(target or "").strip()
         if not target:
             raise ToolError("This step needs a target: an id from the view (e5) or a point \"x,y\" in page pixels.")
+        slot = sight.slot_target(target)
+        if slot:
+            return self._slot(tab, *slot)
         point = re.fullmatch(r"\(?\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)?", target)
         if point:
             x, y = float(point.group(1)), float(point.group(2))
@@ -1908,6 +1974,7 @@ class Browser:
                                 "the window as it is now, as in its picture and the view's boxes; scroll to bring a "
                                 "place into it.")
             label, frame = self._what_at(tab, x, y)
+            label += sight.slot_words(x, y, {key: grid for key, (grid, _) in tab.grids.items()})
             return {"x": x, "y": y, "point": True, "label": label, "frame": frame}
         if not re.fullmatch(r"e?\d+", target, re.I):
             raise ToolError(f"{target!r} is not an id: ids look like e5 (from the latest view of this tab).")
@@ -1932,6 +1999,26 @@ class Browser:
         if found.get("disabled"):
             raise ToolError(f"{target} ({found['label']}) is disabled now: the page does not take it yet.")
         return found
+
+    def _slot(self, tab: Tab, scene: Optional[str], row: int, column: int) -> dict:
+        """The middle of a slot of a scene laid out evenly ("e18 r3c5"), where the scene is now."""
+        if scene is None:
+            if len(tab.grids) != 1:
+                raise ToolError("Name the scene with the slot: \"e18 r3c5\"" + (
+                    f" (scenes with slots: {', '.join(tab.grids)})." if tab.grids else
+                    ": none in the latest view has slots."))
+            scene = next(iter(tab.grids))
+        if scene not in tab.grids:
+            raise ToolError(f"{scene} has no slots in the latest view: a scene whose things are laid out evenly (a "
+                            "board, a grid) has them, said on its line; view the page again.")
+        grid, seen = tab.grids[scene]
+        if not (1 <= row <= grid.rows and 1 <= column <= grid.columns):
+            raise ToolError(f"{scene} has slots r1c1 to r{grid.rows}c{grid.columns}.")
+        now = self._point(tab, scene, hit_test=False)
+        x, y = grid.shifted(now["x"] - seen[0], now["y"] - seen[1]).middle(row, column)
+        label, frame = self._what_at(tab, x, y)
+        return {"x": x, "y": y, "point": True, "label": f"{sight.slot_name(row, column)} of {scene}, on {label}",
+                "frame": frame}
 
     def _what_at(self, tab: Tab, x: float, y: float) -> tuple:
         """What is at a point of the window (page pixels), from the world it is in: (its label, that frame)."""
@@ -2065,7 +2152,7 @@ class Browser:
         elif action == "scroll":
             note = self._scroll(tab, target, text or "down", step.get("amount"))
         elif action == "drag":
-            self._drag(tab, target, step.get("to"))
+            note = self._drag(tab, target, step.get("to"))
         elif action == "upload":
             note = self._upload(ctx, tab, target, step.get("files") or ([text] if text else []))
         elif action == "wait":
@@ -2137,10 +2224,9 @@ class Browser:
             self._shown_window(tab)
             size = tab.wire.call("Page.getLayoutMetrics", session=tab.session)["cssContentSize"]
             kind = {".jpg": "jpeg", ".jpeg": "jpeg"}.get(suffix, suffix[1:])
-            data = base64.b64decode(tab.wire.call("Page.captureScreenshot", {
+            data = base64.b64decode(self._screenshot(tab, {
                 "format": kind, "captureBeyondViewport": True,
-                "clip": {"x": 0, "y": 0, "width": size["width"], "height": size["height"], "scale": 1}},
-                tab.session, timeout=120)["data"])
+                "clip": {"x": 0, "y": 0, "width": size["width"], "height": size["height"], "scale": 1}}, 120)["data"])
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
@@ -2219,7 +2305,8 @@ class Browser:
             return "it did not move (it is at its end, or that part does not scroll)"
         return f"moved {abs(moved['moved'])} px, now at {moved['at']} of {max(moved['end'] or 0, 0)}"
 
-    def _drag(self, tab: Tab, target, to) -> None:
+    def _drag(self, tab: Tab, target, to) -> str:
+        """Drags from a target to another; what it took and where it let go, in words."""
         if not to:
             raise ToolError("drag needs `to`: where it ends (an id or a point).")
         start, end = self._point(tab, target), self._point(tab, str(to), hit_test=False)
@@ -2239,6 +2326,10 @@ class Browser:
                                                           "button": "left", "buttons": 0, "clickCount": 1})
         finally:
             self._quietly(tab.wire.call, "Input.setInterceptDrags", {"enabled": False}, tab.session)
+        grids = {key: grid for key, (grid, _) in tab.grids.items()}
+        taken = start["label"] if start.get("point") else sight.slot_words(start["x"], start["y"], grids).strip(" ()")
+        let_go = end["label"] + ("" if end.get("point") else sight.slot_words(end["x"], end["y"], grids))
+        return (f"from {taken} " if taken else "") + f"to {let_go}"
 
     def _upload(self, ctx, tab: Tab, target, files) -> str:
         from .toolkits.files import resolve

@@ -694,6 +694,23 @@ icons): `scene e180 wc-chess-board.board @222,66 512x512`, and under it each thi
 place, `picture e183 "wp.png" .piece.wp.square-52 @478,450 64x64`, the pictures and controls in
 it under it in turn; what has words in a scene is read as anywhere. A scene of over 100
 things lists 100 and the id that shows them all. Canvases and videos have ids and places.
+A scene whose things stand on one lattice (one size, whole steps of it apart: a board's
+pieces, a grid of cells or icons) has slots (0.56, `sight.laid_out`): its line says
+`· slots 8x8 of 64x64, r1c1 its top left`, the scene's own box giving the empty rows and
+columns, and each thing's line its slot (`in r7c5`). A slot is a step's target, `e180 r5c5`:
+its middle where the scene is now, whether something stands there or not, said back as
+`r5c5 of e180, on <what is there>`. A point on the line between two slots (a box's `@x,y` is
+its corner, on its neighbour's edge) is said back with the slot across (`on its border with
+r6c3: it may land on either`), and a drag says both ends (`from r7c5 of e180 to r5c5 of
+e180, on …`). Run 859 moved the pawn beside the bishop she meant from a corner taken as a
+point. `sight.py` is the same for MilkChan's computer use, where a lattice comes from drawn
+lines instead (`sight.ruled`: evenly spaced long lines crossed by another such family, outer
+lines broken by pieces drawn over them made up from the inner ones) and each slot holds a
+look: the same picture has one name (`#3`) on every slot and in every reply, a glyph is read
+as its text (glyphs in a row two heights apart read in one go; a reading kept only when the
+text drawn in a common font has the glyph's shape: OCR reads pawns as "2"; a glyph OCR gives
+nothing for is the one character within 0.12 of its shape, others 0.2 farther), and a small
+mark by a slot's edge (a coordinate) is a note, not what stands there.
 Places are page pixels: CSS pixels of the tab's window as it is now, from its top left (a
 frame of another site's things with the frame's place added), the space a script's
 `getBoundingClientRect()` measures in. `boxes=true` gives every thing with an id its place.
@@ -747,7 +764,10 @@ made anew the same but for their ids and their links' queries (an ad drawn again
 line naming the new ids. `picture=true` adds a picture of the window after the steps (none
 while the page holds what the user typed). A `wait` with a target and no text waits until
 that part changes: its words, its things' places, or its pixels (a canvas), for at most
-`amount` seconds (20). Alerts
+`amount` seconds (20). The panel's Debug (her browser's card) has "See what she sees"
+(`browser_see`): what each view gave her is drawn over the page for the user (each id with its
+box, a scene's slots) in a closed shadow root that takes no pointer, out of her views, of the
+changes she is told, and of her pictures (`_screenshot` hides it while Chrome captures). Alerts
 are closed and told; confirm and prompt wait for the step `dialog`. Downloads go to the
 conversation's working folder; uploads take files from the folders open to her only.
 

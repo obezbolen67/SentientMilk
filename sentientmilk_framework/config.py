@@ -56,6 +56,7 @@ DEFAULTS = {
     "super_effort": "high",
     "browser_command": "",  # the user's Chrome she opens (browser.py); empty: Chrome, else Edge, where installed
     "browser_extension_port": 48217,  # where the user's Chrome connects, through the extension (0: any free port)
+    "browser_see": False,  # debug: what she is given drawn over the pages she works in ("see what she sees")
 }
 logger = logging.getLogger(__name__)
 

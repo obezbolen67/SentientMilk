@@ -13,7 +13,10 @@
   let holds = false;  // some field here has one
   addEventListener('contextmenu', e => { if (!menus) e.preventDefault(); });  // her right clicks: the page's menu only
   let lastChange = performance.now();
-  const observer = new MutationObserver(() => { lastChange = performance.now(); });
+  let sight = null, sightRoot = null;  // the debug view "see what she sees": what she was given, drawn over the page for the user
+  const ours = m => m.target === sight || (m.type === 'childList' &&
+    [...m.addedNodes, ...m.removedNodes].every(node => node === sight));
+  const observer = new MutationObserver(list => { if (!list.every(ours)) lastChange = performance.now(); });
   const watched = new WeakSet();
   function watch(doc) {
     if (watched.has(doc)) return;
@@ -97,6 +100,11 @@
     return node.childNodes;
   }
 
+  function edges(el) {  // [left, top, right, bottom] in the tab's window now, in page pixels
+    const r = el.getBoundingClientRect(), [ox, oy] = frameOffset(el);
+    const x = origin[0] + ox + r.left, y = origin[1] + oy + r.top;
+    return [x, y, x + r.width, y + r.height];
+  }
   function box(el) {  // where it is in the tab's window now, in page pixels
     const r = el.getBoundingClientRect(), [ox, oy] = frameOffset(el);
     return `@${Math.round(origin[0] + ox + r.left)},${Math.round(origin[1] + oy + r.top)} ` +
@@ -312,6 +320,7 @@
 
   function build(root, options) {
     const lines = [], labels = {}, full = !!options.full;
+    const layouts = [];  // each scene's box and its things': browser.py finds the slots of one laid out evenly
     let line = null;
     const flush = () => {
       if (line && line.parts.some(p => typeof p !== 'string' || p.trim())) lines.push(line);
@@ -412,6 +421,7 @@
         const what = `${name ? quote(name) + ' ' : ''}${(tag.includes('-') ? tag : '') + classWords(el)}`.trim();
         labels[id] = 'scene' + (what ? ' ' + what : '');
         head(`scene e${id}${what ? ' ' + what : ''} ${box(el)}`, depth);
+        layouts.push({id, box: edges(el), things: things.map(t => [idOf(t), ...edges(t)])});
         const among = new Set(things);
         let listed = 0, more = 0;
         for (const child of children(el)) {
@@ -528,7 +538,7 @@
       }
       out = kept;
     }
-    return {lines: out, labels};
+    return {lines: out, labels, layouts};
   }
 
   function frameOffset(el) {
@@ -600,7 +610,7 @@
         text += `${text ? '\n' : ''}(This view misses most of the page's ${all} characters of words: browser_read ` +
           'reads them, and a picture shows the page.)';
       const doc = document.documentElement;
-      return {text, labels: built.labels,
+      return {text, labels: built.labels, layouts: built.layouts,
               next, title: document.title, url: location.href,
               scroll: [Math.round(scrollY), Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0),
                        innerHeight, innerWidth]};
@@ -658,6 +668,43 @@
       return {label: hit && hit !== document.documentElement ? short(hit) : '', next};
     },
     element: id => get(id),
+    sight(seen) {  // draws what she was given over the page (ids and their boxes, a scene's slots), or none (null);
+      // in a closed shadow root that takes no pointer, out of her views and of what she is told changed
+      if (!seen) { if (sight) sight.remove(); sight = sightRoot = null; return; }
+      if (!sight) {
+        sight = document.createElement('milk-sight');
+        sightRoot = sight.attachShadow({mode: 'closed'});
+        sight.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;overflow:visible;' +
+          'pointer-events:none;z-index:2147483647;display:block';
+      }
+      const shadow = document.createElement('div');
+      const dx = scrollX, dy = scrollY, parts = [];
+      const place = (l, t, w, h, css) => `<div style="position:absolute;left:${l + dx}px;top:${t + dy}px;` +
+        `width:${w}px;height:${h}px;${css}"></div>`;
+      for (const id of seen.ids || []) {
+        const el = get(id);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        parts.push(place(r.left, r.top, r.width, r.height, 'outline:2px solid rgba(226,48,72,.85);' +
+          'background:rgba(226,48,72,.06)'));
+        parts.push(`<div style="position:absolute;left:${r.left + dx}px;top:${Math.max(0, r.top + dy - 14)}px;` +
+          'font:600 11px/14px system-ui;color:#fff;background:rgba(160,20,40,.9);padding:0 3px;' +
+          `border-radius:3px;white-space:nowrap">e${id}</div>`);
+      }
+      for (const grid of seen.grids || []) {
+        const [left, right, top, bottom] = [grid.xs[0], grid.xs.at(-1), grid.ys[0], grid.ys.at(-1)];
+        for (const x of grid.xs) parts.push(place(x, top, 0, bottom - top, 'border-left:2px dashed rgba(40,120,255,.9)'));
+        for (const y of grid.ys) parts.push(place(left, y, right - left, 0, 'border-top:2px dashed rgba(40,120,255,.9)'));
+        grid.ys.slice(0, -1).forEach((y, row) => grid.xs.slice(0, -1).forEach((x, column) => parts.push(
+          `<div style="position:absolute;left:${x + dx + 2}px;top:${y + dy + 1}px;font:600 10px/12px system-ui;` +
+          `color:rgba(20,80,200,.95)">r${row + 1}c${column + 1}</div>`)));
+      }
+      shadow.innerHTML = parts.join('');
+      sightRoot.replaceChildren(shadow);
+      if (!sight.isConnected) document.documentElement.appendChild(sight);
+    },
+    veil(hidden) { if (sight) sight.style.display = hidden ? 'none' : 'block'; },  // out of her own pictures
     boxOf(id) {  // [x, y, width, height] of a thing in this world's window, not brought into view
       const el = get(id);
       if (!el) return null;

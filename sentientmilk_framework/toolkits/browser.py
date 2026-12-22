@@ -12,9 +12,10 @@ STEP = {
         "action": {"type": "string", "enum": ["click", "fill", "type", "key", "hover", "scroll", "drag", "upload",
                                               "wait", "open", "back", "forward", "reload", "dialog", "auth", "save",
                                               "close", "show"]},  # browser.STEPS
-        "target": {"type": "string", "description": "An id from the latest view (e5), or a point \"x,y\" in page "
-                                                    "pixels of the tab's window (as in its picture and the view's "
-                                                    "boxes)."},
+        "target": {"type": "string", "description": "An id from the latest view (e5), a slot of a scene laid out "
+                                                    "evenly (\"e18 r3c5\": its middle, empty or not), or a point "
+                                                    "\"x,y\" in page pixels of the tab's window (as in its picture "
+                                                    "and the view's boxes)."},
         "text": {"type": "string", "description": "fill: what the field holds after (an option's text for a "
                                                   "select, true/false for a checkbox); type: text to type; key: keys "
                                                   "(Enter, Tab, Escape, ctrl+a, shift+Tab, several with spaces); "
@@ -30,7 +31,7 @@ STEP = {
                                                     "Chrome's sign-in box."},
         "user": {"type": "string", "description": "auth: the name of the username the user typed for Chrome's sign-in "
                                                   "box (browser_secrets, target auth.username)."},
-        "to": {"type": "string", "description": "drag: where it ends (an id or \"x,y\")."},
+        "to": {"type": "string", "description": "drag: where it ends (an id, a slot \"e18 r3c5\" or \"x,y\")."},
         "files": {"type": "array", "items": {"type": "string"}, "description": "upload: the files' paths."},
         "amount": {"type": "number", "description": "scroll: screens (1 if not given); wait: seconds at most "
                                                     "(20 if not given)."},
@@ -49,7 +50,10 @@ GUIDE = ("Your browser is the user's own Chrome, signed in as they are there: yo
          "has an id: button e5 \"Sign in\" (frames of the page and of other sites too). What shows without words has "
          "a line too, named by what the page calls it (its picture's file, its classes): things side by side (a "
          "board, a grid, a map's markers, a row of icons) are a scene, each with its place, as in picture e12 "
-         "\"wp.png\" .piece.wp.square-52 @478,450 64x64. Places are page pixels of the tab's window as it is now (from "
+         "\"wp.png\" .piece.wp.square-52 @478,450 64x64; a scene whose things stand evenly (a board, a grid) has "
+         "slots, r1c1 at its top left as it shows: its line says so, each thing's line its slot (in r7c5), and a "
+         "slot is a target, \"e18 r5c5\", its middle whether something stands there or not. A box's @x,y is its "
+         "top left corner, on the edge of the slot beside it: point at a middle, or name the slot. Places are page pixels of the tab's window as it is now (from "
          "its top left; width x height): a picture of the tab (browser_view picture=true) has the same pixels, "
          "boxes=true gives every thing's place, and a script's getBoundingClientRect() measures the same. Act in "
          "browser_act, all the steps you know in one call (fill e3, fill e4, click e5): by ids, or at a point \"x,y\" "
@@ -60,7 +64,8 @@ GUIDE = ("Your browser is the user's own Chrome, signed in as they are there: yo
          "(a message, a job finishing), or with a target for a part to change (an opponent's move, a progress bar). "
          "Steps go in order in one call: what you do and the wait for its answer can be one act. "
          "Clicks and keys go in steps, as the user's own: a click a script makes up is not a person's, and pages may "
-         "ignore it. Ids hold while the page lives; after a page changes to another, use the ids of its new view. "
+         "ignore it; a script reads a page, and changing the page itself (its size, what takes the pointer) breaks "
+         "what the user sees there. Ids hold while the page lives; after a page changes to another, use the ids of its new view. "
          "Your tabs (t1, t2...) are this "
          "conversation's and stay; links that open a new tab or window open one of yours. Sign-ins (unless the user "
          "gave you what to type), checks that you are a human (never try to pass them yourself) and payments are "

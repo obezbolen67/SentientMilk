@@ -1,0 +1,94 @@
+"""sight.py: lattices from things' boxes and from drawn lines, looks named once, slots as places, and what changed."""
+import time
+
+import numpy
+from PIL import Image, ImageDraw, ImageFont
+
+import drawn_screens as drawn
+from sentientmilk_framework import sight
+
+
+def test_things_laid_out_evenly_have_slots_and_the_frame_gives_the_empty_ones():
+    pieces = [(20, 20, 120, 120), (220, 220, 320, 320), (220, 20, 320, 120)]
+    grid = sight.laid_out(pieces, (20, 20, 320, 320))
+    assert grid == sight.Grid((20, 120, 220, 320), (20, 120, 220, 320))
+    assert grid.middle(2, 2) == (170, 170) and grid.at(25, 300) == (3, 1) and grid.at(400, 30) is None
+    assert sight.laid_out([(0, 0, 50, 50), (70, 0, 120, 50), (13, 60, 63, 110)]) is None  # not on one lattice
+    assert sight.laid_out([(0, 0, 50, 50), (50, 0, 100, 50)]) is None  # two make no grid
+
+
+def test_a_point_on_a_border_names_the_slot_across_and_a_slot_is_a_target():
+    grid = sight.Grid((0, 100, 200, 300), (0, 100, 200, 300))
+    assert grid.border(101, 150) == 'r2c1' and grid.border(150, 150) is None and grid.border(150, 198) == 'r3c2'
+    assert sight.slot_words(101, 150, {'e9': grid}) == (' (r2c2 of e9, on its border with r2c1: it may land on '
+                                                       'either; a slot as the target ("e9 r2c2") is its middle)')
+    assert sight.slot_words(150, 150, {'e9': grid}) == ' (r2c2 of e9)' and sight.slot_words(900, 9, {'e9': grid}) == ''
+    assert sight.slot_target('e18 r3c5') == ('e18', 3, 5) and sight.slot_target('E18.R3C5') == ('e18', 3, 5)
+    assert sight.slot_target('r10c2') == (None, 10, 2) and sight.slot_target('e18') is None
+
+
+def test_drawn_lattices_are_found_and_text_makes_none():
+    chess = sight.ruled(drawn.chess())
+    assert [(g.rows, g.columns, g.box) for g in chess] == [(8, 8, (60, 50, 572, 562))]
+    assert [(g.rows, g.columns) for g in sight.ruled(drawn.sudoku())] == [(9, 9)]  # not its 3x3 boxes too
+    assert [(g.rows, g.columns) for g in sight.ruled(drawn.tic_tac_toe())] == [(3, 3)]  # inner lines only
+    assert sight.ruled(drawn.no_board()) == []
+    assert sight.ruled(drawn.chess(), origin=(100, 10))[0].box == (160, 60, 672, 572)  # in the caller's pixels
+
+
+def test_the_same_look_has_one_name_on_every_square_and_in_every_reading():
+    looks = sight.Looks()  # no reader: pictures are numbered
+    image = drawn.chess(tinted=((6, 4), (4, 4)))
+    grid = sight.ruled(image)[0]
+    reading = sight.read_slots(image, grid, looks)
+    rows = reading.tokens
+    assert all(not token for row in rows[2:6] for token in row) and all(rows[1]) and all(rows[6])
+    assert len(set(rows[1])) == 1 and len(set(rows[6])) == 1 and rows[1][0] != rows[6][0]  # pawns of two sides
+    assert rows[0][0] == rows[0][7] and rows[0][0] != rows[0][1] and rows[7][1] == rows[7][6]
+    assert reading.apart == {(5, 5): 'yellow', (7, 5): 'yellow'}  # the last move's squares
+    later = sight.read_slots(drawn.chess(rows=['r...k..r', 'ppp..ppp', '..n.....', '...pP...', '...P....', '..N..N..',
+                                               'PP...PPP', 'R..QK..R']), grid, looks)
+    assert later.tokens[3][3] == rows[1][0] and later.tokens[2][2] == rows[0][1]  # known looks keep their names
+    assert sight.grid_changes(reading, reading) == []
+    said = sight.grid_changes(reading, later)
+    assert f'r2c4 {rows[1][3]} → .' in said and f'r4c4 . → {rows[1][3]}' in said
+    assert 'no longer coloured apart: r5c5 r7c5' in said
+
+
+def test_a_reading_is_kept_only_when_the_text_has_the_glyph_shape():
+    def glyph(text, font='arial.ttf'):
+        picture = Image.new('L', (90, 90), 0)
+        ImageDraw.Draw(picture).text((15, 5), text, fill=255, font=ImageFont.truetype(font, 64))
+        return numpy.asarray(picture) > 128
+    assert sight._written(glyph('7'), '7') and sight._written(glyph('3', 'times.ttf'), '3')
+    assert not sight._written(glyph('7'), '2')
+    pawn = glyph('♟', 'seguisym.ttf')
+    assert not sight._written(pawn, '2') and not sight._written(pawn, 'X')  # what OCR made of pieces
+
+
+def test_text_is_read_in_one_go_from_a_row_of_glyphs():
+    sheets = []
+
+    def reader(image):  # reads each dark run as the digit drawn at its place, as OCR would
+        sheets.append(image.size)
+        dark = numpy.asarray(image.convert('L')) < 128
+        columns = numpy.flatnonzero(dark.any(axis=0))
+        runs = numpy.split(columns, numpy.flatnonzero(numpy.diff(columns) > 1) + 1)
+        rows = numpy.flatnonzero(dark.any(axis=1))
+        return [((run[0], rows[0], run[-1] + 1, rows[-1] + 1), '7') for run in runs if len(run)]
+    looks = sight.Looks(reader)
+    image = drawn.sudoku(grid=['7' * 9] + ['0' * 9] * 8)
+    reading = sight.read_slots(image, sight.ruled(image)[0], looks)
+    assert reading.tokens[0] == ('7',) * 9 and len(sheets) == 1  # one look, read once
+
+
+def test_a_wait_for_a_change_ends_once_it_settles():
+    began = time.monotonic()
+    value = {'n': 0}
+
+    def look():
+        elapsed = time.monotonic() - began
+        return 0 if elapsed < 0.3 else 1 if elapsed < 0.5 else 2
+    after = sight.until_changed(look, lambda a, b: a == b, 5, settle=0.3, step=0.05)
+    assert after is not None and 0.25 <= after < 0.6 and time.monotonic() - began < 1.5
+    assert sight.until_changed(lambda: value['n'], lambda a, b: a == b, 0.3, step=0.05) is None

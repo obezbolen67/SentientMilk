@@ -315,9 +315,12 @@ def test_words_screen_readers_skip_are_read_when_they_show(web, site):
 def test_wordless_things_are_seen_by_what_the_page_calls_them(web, site):
     ctx = context(web)
     page = kit.browser_open.func(ctx, site + "/board")
-    assert re.search(r'^scene e\d+ "Board" @20,20 300x300$', page, re.M)  # a board, its pieces with their places
-    assert re.search(r'^  picture e\d+ "red-piece.svg" \.piece\.red\.cell-1 @20,20 100x100$', page, re.M)
-    assert re.search(r'^  picture e\d+ "blue-piece.svg" \.piece\.blue\.cell-9 @220,220 100x100$', page, re.M)
+    # a board, its pieces with their places, and its slots: its pieces stand on a lattice
+    board = re.search(r'^scene (e\d+) "Board" @20,20 300x300 · slots 3x3 of 100x100, r1c1 its top left: a target '
+                      r'"(e\d+) r3c5" is a slot\'s middle, empty or not$', page, re.M)
+    assert board and board[1] == board[2]
+    assert re.search(r'^  picture e\d+ "red-piece.svg" \.piece\.red\.cell-1 @20,20 100x100 in r1c1$', page, re.M)
+    assert re.search(r'^  picture e\d+ "blue-piece.svg" \.piece\.blue\.cell-9 @220,220 100x100 in r3c3$', page, re.M)
     assert "Your move, red." in page  # its speech, which screen readers skip
     assert re.search(r'^button e\d+ "gear--sm.svg"$', page, re.M)  # an icon's file is its only name
     assert re.search(r'^button e\d+ "Save"$', page, re.M) and "" not in page  # an icon font's glyph is no word
@@ -337,12 +340,13 @@ def test_points_are_page_pixels_and_an_act_says_what_moved(web, site):
     red, board = ids(page, '"red-piece.svg"'), ids(page, '"Board"')
     moved = kit.browser_act.func(ctx, [{"action": "click", "target": red},  # no picture first: page pixels
                                        {"action": "click", "target": "170,170"}])
-    assert f'2. click 170,170: at scene {board} "Board"' in moved  # what is there
-    assert re.search(r'^- +picture e\d+ "red-piece.svg" \.piece\.red\.cell-1 @20,20 100x100$', moved, re.M)
-    assert re.search(r'^\+ +picture e\d+ "red-piece.svg" \.piece\.red\.cell-5 @120,120 100x100$', moved, re.M)
+    assert f'2. click 170,170: at scene {board} "Board" (r2c2 of {board})' in moved  # what is there, its slot
+    assert re.search(r'^- +picture e\d+ "red-piece.svg" \.piece\.red\.cell-1 @20,20 100x100 in r1c1$', moved, re.M)
+    assert re.search(r'^\+ +picture e\d+ "red-piece.svg" \.piece\.red\.cell-5 @120,120 100x100 in r2c2$', moved, re.M)
     waited = kit.browser_act.func(ctx, [{"action": "wait", "target": board, "amount": 5}])
     assert re.search(rf"1\. wait {board} \(scene \"Board\"\): {board} changed after [01]\.\d s", waited)
-    assert re.search(r'^\+ +picture e\d+ "blue-piece.svg" \.piece\.blue\.cell-8 @120,220 100x100$', waited, re.M)
+    assert re.search(r'^\+ +picture e\d+ "blue-piece.svg" \.piece\.blue\.cell-8 @120,220 100x100 in r3c2$', waited,
+                     re.M)
     assert "Your move." in waited
     missed = kit.browser_act.func(ctx, [{"action": "wait", "target": board, "amount": 1}])
     assert f"{board} did not change in 1 s." in missed
@@ -377,6 +381,22 @@ def test_things_made_anew_are_one_line(web, site):
     page = kit.browser_open.func(ctx, site + "/remade")
     result = kit.browser_act.func(ctx, [{"action": "click", "target": ids(page, '"Again"')}])
     assert re.search(r"Made anew, the same but for their ids: e\d+\.", result) and "Terms" not in result
+
+
+def test_a_slot_is_a_target_and_a_drag_says_both_ends(web, site):
+    ctx = context(web)
+    page = kit.browser_open.func(ctx, site + "/board")
+    red, board = ids(page, '"red-piece.svg"'), ids(page, '"Board"')
+    moved = kit.browser_act.func(ctx, [{"action": "click", "target": red},
+                                       {"action": "click", "target": f"{board} r3c1"}])  # an empty slot
+    assert f'2. click {board} r3c1: at r3c1 of {board}, on scene {board} "Board"' in moved
+    assert re.search(r'^\+ +picture e\d+ "red-piece.svg" \.piece\.red\.cell-7 @20,220 100x100 in r3c1$', moved, re.M)
+    edge = kit.browser_act.func(ctx, [{"action": "click", "target": "120,170"}])  # on the line between two
+    assert f"(r2c2 of {board}, on its border with r2c1: it may land on either" in edge
+    dragged = kit.browser_act.func(ctx, [{"action": "drag", "target": red, "to": f"{board} r1c2"}])
+    assert re.search(rf'1\. drag {red} \(.*\): from r3c1 of {board} to r1c2 of {board}, on scene {board} "Board"', dragged)
+    wrong = kit.browser_act.func(ctx, [{"action": "click", "target": f"{board} r4c1"}])
+    assert f"{board} has slots r1c1 to r3c3." in wrong
 
 
 def test_an_act_can_end_with_a_picture_in_page_pixels(web, site):
@@ -712,3 +732,26 @@ def test_approvals_are_per_site(tmp_path, monkeypatch, site):
         server.close()
         for process in chrome.processes:
             desktops.stop(process, 5)
+
+
+def test_see_what_she_sees_draws_her_view_over_the_page_but_not_into_her_pictures(web, site):
+    ctx = context(web)
+    browser_ = web.brain.browser
+    web.brain.config.update({"browser_see": True})
+    try:
+        page = kit.browser_open.func(ctx, site + "/board")
+        tab = browser_.owners["cli/main"]["tabs"]["t1"]
+        with tab.lock:
+            drawn = browser_._eval(tab, "document.querySelectorAll('milk-sight').length")
+            assert drawn == 1 and tab.seeing
+            pictured = browser_._eval(tab, "(() => { __milk.veil(true); const v = getComputedStyle("
+                                            "document.querySelector('milk-sight')).display; __milk.veil(false); "
+                                            "return v; })()")
+            assert pictured == "none"
+        again = kit.browser_view.func(ctx).text
+        assert "milk-sight" not in again and again.count("picture e") == page.count("picture e")
+    finally:
+        web.brain.config.update({"browser_see": False})
+    kit.browser_view.func(ctx)
+    with tab.lock:
+        assert browser_._eval(tab, "document.querySelectorAll('milk-sight').length") == 0 and not tab.seeing

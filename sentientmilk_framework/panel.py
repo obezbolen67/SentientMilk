@@ -189,6 +189,40 @@ class Confirm(ModalScreen[bool]):
         self.dismiss(event.button.id == "yes")
 
 
+class BrowserDebug(ModalScreen[None]):
+    """Her browser's debug switches, each saved as it is flipped: "See what she sees" draws what each view gives
+    her over the page (ids and their boxes, a scene's slots), out of her own pictures."""
+
+    BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
+
+    def __init__(self, app: "Panel", see: bool):
+        super().__init__()
+        self.panel, self.see = app, see
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static("[b]Her browser: debug[/b]", classes="question")
+            with Grid(classes="form"):
+                yield Label("See what she sees")
+                yield Switch(value=self.see, id="d-see")
+            yield Static(f"[{MUTED}]Draws what her views give her over the pages she works in: each id with its "
+                         "box, and the slots of a board or grid. She never sees it: it is left out of her pictures. "
+                         "It shows from her next look.[/]", classes="subtitle")
+            with Horizontal(classes="buttons"):
+                yield FlatButton("Close", id="close")
+
+    @on(Switch.Changed, "#d-see")
+    def flipped(self, event: Switch.Changed) -> None:
+        event.stop()
+        self.panel.call(lambda c: c.update_config(browser_see=event.value),
+                        done="She is seen as she sees." if event.value else "Her view is not drawn any more.")
+
+    @on(Button.Pressed)
+    def answer(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(None)
+
+
 class AddServer(ModalScreen[Optional[Tuple[str, dict]]]):
     """An MCP server: a command SentientMilk starts, or the URL of one that already runs."""
 
@@ -334,7 +368,7 @@ class Panel(App):
     #app-detail { width: 1fr; padding-left: 2; }
     #task-detail { height: auto; margin: 1 0 0 0; color: $text-muted; }
     #log { height: 1fr; border: round $primary 40%; background: $surface; }
-    Confirm, AddServer, InstallPlugin, PluginSettings { align: center middle; }
+    Confirm, AddServer, InstallPlugin, PluginSettings, BrowserDebug { align: center middle; }
     #plugin-detail { height: auto; margin: 1 0 0 0; color: $text-muted; }
     .dialog { width: 84; height: auto; padding: 1 2; border: thick $primary; background: $panel; }
     .question { height: auto; }
@@ -623,6 +657,7 @@ class Panel(App):
                 yield Static(id="t-chrome-status")
                 with Horizontal(classes="buttons"):
                     yield FlatButton("Connect my Chrome", id="chrome-connect")
+                    yield FlatButton("Debug", id="chrome-debug")
             with Horizontal(classes="buttons"):
                 yield FlatButton("Save", id="t-save", variant="primary")
             with Vertical(classes="card", id="mcp-card"):
@@ -1595,6 +1630,10 @@ class Panel(App):
         elif button == "chrome-connect":
             self.notify("Opening SentientMilk's extension in your Chrome…")
             self.connect_chrome()
+        elif button == "chrome-debug":
+            settings = self.call(lambda c: c.config(), quiet=True)
+            if settings is not None:
+                self.push_screen(BrowserDebug(self, bool(settings.get("browser_see"))))
         elif button == "mcp-add":
             self.push_screen(AddServer(), self.add_server)
         elif button in ("mcp-reconnect", "mcp-toggle", "mcp-remove"):

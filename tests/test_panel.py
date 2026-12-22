@@ -340,3 +340,22 @@ def test_a_brain_of_another_version_is_named_with_the_way_to_run_this_one(brain,
         state = str(panel.query_one("#state").render())
         assert "running SentientMilk" in state and "this panel is 99.0.0: Restart runs this one" in state
     run(brain, scenario)
+
+
+def test_her_browser_view_is_drawn_for_the_user_when_its_debug_switch_is_on(brain):
+    from textual.widgets import Switch
+
+    async def scenario(panel, pilot):
+        await press(pilot, panel, "chrome-debug")
+        await until(pilot, lambda: len(panel.screen.query("#d-see")))  # the debug panel is up
+        see = panel.screen.query_one("#d-see", Switch)
+        assert not see.value
+        see.value = True
+        await until(pilot, lambda: brain.brain.config.values().get("browser_see") is True)
+        await press(pilot, panel, "close")
+        await press(pilot, panel, "chrome-debug")
+        await until(pilot, lambda: len(panel.screen.query("#d-see")))
+        assert panel.screen.query_one("#d-see", Switch).value  # as it was left
+        panel.screen.query_one("#d-see", Switch).value = False
+        await until(pilot, lambda: brain.brain.config.values().get("browser_see") is False)
+    run(brain, scenario)
