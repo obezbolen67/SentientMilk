@@ -98,7 +98,7 @@ def shelve(library, net, size=128, parts=5, **how):
         mine = ~library["held"] & (turn == part)
         read[mine] = guesses(train({**library, "held": library["held"] | mine}, **how), library)[mine]
     text, open_ = library["text"], ~library["held"]
-    met = torch.cat([library[k][open_].flatten() for k in ("words", "seen", "ideas", "they")]).unique()
+    met = torch.cat([library[k][open_].flatten() for k in ("words", "seen", "less", "ideas", "they")]).unique()
     met = text[met[met > 0]]
     middle = met.mean(0)
     main = torch.linalg.svd(met - middle, full_matrices=False)[2][:size]

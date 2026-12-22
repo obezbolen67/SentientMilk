@@ -40,7 +40,7 @@ def folder(tmp_path):
 def test_the_library_holds_what_was_written(folder):
     told = shelf.tensors(folder, _numbers)
     assert told["words"].shape == (40, 4) and told["facts"].shape == (40, 4, 3, 5, len(shelf.FACTS))
-    assert told["texts"][int(told["words"][1, 0])] == "hey 1" and told["texts"][int(told["seen"][1, 0])] == "typing; Word"
+    assert told["texts"][int(told["words"][1, 0])] == "hey 1" and told["texts"][int(told["seen"][1, 0])] == "Word"
     assert int(told["words"][0, 0]) == 0 and told["text"][0].abs().sum() == 0  # nothing said is nothing, not a word
     assert int(told["held"].sum()) == 4  # every tenth storyline of each
 
@@ -67,8 +67,9 @@ def _book(people=4, each=3):
     shape = (many, 4, 3, 5)
     facts = torch.rand(*shape, len(shelf.FACTS), generator=dice) < 0.15
     return {"words": torch.randint(1, 50, (many, 4), generator=dice), "seen": torch.randint(1, 50, (many, 4), generator=dice),
+            "less": torch.zeros(many, 4).long(), "talk": torch.zeros(many).bool(),
             "ideas": torch.randint(50, 90, (many, 4, 5), generator=dice), "ways": torch.tensor([0, 1, 2, 3, 4]).expand(many, 4, 5),
-            "asks": torch.rand(many, 4, generator=dice) < 0.5, "days": torch.ones(many, 4), "hour": 9.0 + 12.0 * torch.rand(many, 4, generator=dice),
+            "days": torch.ones(many, 4), "hour": 9.0 + 12.0 * torch.rand(many, 4, generator=dice),
             "kind": torch.tensor([0, 5, 3]).expand(many, 4, 3), "they": torch.randint(90, 200, shape, generator=dice),
             "minutes": torch.full(shape, 3.0), "facts": facts, "read": facts.float(),
             "likes": torch.randint(-2, 3, shape, generator=dice).float(), "text": torch.randn(200, 8, generator=dice),
@@ -289,3 +290,68 @@ def test_one_who_knows_all_takes_what_is_best_for_her():
         better.append((world.needs[:, 0] - best)[ideas])
     better = torch.cat(better)
     assert len(better) > 50 and better.mean() > 0  # what she takes part in feeds her
+
+
+def test_in_a_talk_the_reaction_and_the_next_message_are_one(folder):
+    file = folder / "stories" / "00_01.json"
+    talk = json.loads(file.read_text())
+    talk["lights"] = [{"kind": x["kind"], "really": "x"} for x in talk["moments"][0]["lights"]]
+    for moment in talk["moments"]:
+        moment["event"] = ""
+    talk["moments"][1]["arrives"], talk["moments"][1]["event"] = "", "3 tests failed"
+    file.write_text(json.dumps(talk))
+    told = shelf.tensors(folder, _numbers)
+    texts, they = told["texts"], told["they"][1]
+    assert told["talk"].tolist() == [False, True] + [False] * 38
+    assert {texts[i] for i in they[1].flatten().tolist()} == {"yes\nhey 1", "hey 1"}  # with what they write next
+    assert {texts[i] for i in they[0].flatten().tolist()} == {"yes", ""}  # then her work reports, nobody writes
+    assert texts[int(told["seen"][1, 1])] == "3 tests failed; Word" and texts[int(told["less"][1, 1])] == "3 tests failed"
+    assert int(told["less"][1, 0]) == 0  # what an app cannot tell
+
+
+def _talking(lives=256, **how):
+    book = _book(people=6, each=4)
+    book["talk"][:] = True
+    book["facts"][..., shelf.FACTS.index("left")] = False
+    book["minutes"][:] = 1.0
+    return living.World(book, lives, seed=2, days=999, changes=False, **how)
+
+
+def test_a_talk_goes_on_within_minutes_and_mostly_means_the_same():
+    world, went_on, same, heard = _talking(), [], [], []
+    for _ in range(60):
+        at, thread, light, here = (x.clone() for x in (world.at[world._row, world.now], world.now, world.light, world.here))
+        action = torch.where(here, world.allowed()[:, :living.IDEAS].float().argmax(1), living.REST)
+        day = world.day.clone()
+        world.step(action)
+        inside = here & (at < 3) & (world.day == day)
+        went_on.append((world.here & (world.now == thread))[inside])
+        same.append((world.light == light)[inside & world.here])
+        heard.append((world.words == world.they)[inside & world.here])
+    went_on, same, heard = (torch.cat(x).float().mean().item() for x in (went_on, same, heard))
+    assert went_on == 1.0 and heard == 1.0 and 0.8 < same < 0.97
+
+
+def test_a_talk_ends_when_they_leave_and_waits_when_she_goes():
+    for leaves in (True, False):
+        world, checked = _talking(), 0
+        world._book["facts"][..., shelf.FACTS.index("left")] = leaves
+        for _ in range(20):
+            here, thread, at = world.here.clone(), world.now.clone(), world.at[world._row, world.now].clone()
+            idea = world.allowed()[:, :living.IDEAS].float().argmax(1)
+            world.step(torch.where(here, idea if leaves else living.GO, living.REST))
+            going = here & (at < 3)
+            checked += int(going.sum())
+            if leaves:
+                assert (world.at[world._row, thread] == 0)[going].all()  # they left: something else, another day
+            else:
+                assert (world.at[world._row, thread] == at + 1)[going].all() and not world.sits.any()  # it goes on later
+                assert (world.due[world._row, thread] > 0)[going].all()
+        assert checked > 100
+
+
+def test_half_of_the_lives_know_one_person():
+    book = _book(people=6, each=4)
+    world = living.World(book, 2000, seed=3, days=999)
+    assert 0.45 < (world.thread == 0).all(1).float().mean() < 0.55
+    assert not (living.World(book, 50, people=({},), days=999).thread == 0).all(1).any()  # the exam needs several

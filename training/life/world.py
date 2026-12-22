@@ -2,7 +2,8 @@
 
 Something arrives; behind the same words lies one of three lights, and she is not told which. She picks from the ideas
 written for that moment, or says nothing, leaves, thinks longer; alone, she works on her own project or rests. What
-then happens is what was written for that light and that idea. Her needs move by what people did and by nothing else:
+then happens is what was written for that light and that idea. In a talk the next message comes with the reaction, and what
+lies behind the words mostly stays. Her needs move by what people did and by nothing else:
 no sentence is judged, and whether anyone was pleased is not in her reward.
 """
 
@@ -21,6 +22,9 @@ SILENT, GO, PROJECT, REST, THINK = range(IDEAS, OPTIONS)
 WAIT, WORK = WAYS.index("wait"), WAYS.index("work")
 THREADS = (0,) * 7 + (1,) * 3 + (2,) * 2  # whose each running storyline is: the main person's, and two others'
 OTHERS = max(THREADS) + 1
+# Of lives with one person only; of moments when an app cannot tell the window in front; of moments of a talk when what
+# lies behind it is still the same; of talks after which they go straight on to something else
+SINGLE, UNSEEN, STAYS, MORE = 0.5, 0.6, 0.85, 0.35
 CODE, SHOWN, FASTER = 8, 2, 0.5  # numbers in a person's code; ideas at first; written days to days lived
 LONGEST = 2.0  # hours of waiting for an answer that she lives through as one
 MOVED = 0.6  # how far a person's liking is moved at birth: the same voice is kinder or crueler in another life
@@ -34,7 +38,7 @@ TOUCH = {"answered": (.06, 0, 0, 0), "ignored": (-.10, 0, 0, 0), "turned_away": 
          "work_done": (0, 0, .12, 0), "work_failed": (0, 0, -.08, 0), "came_back": (.04, 0, 0, 0)}
 
 SENSED = {}
-for _name, _size in (("lacks", len(NEEDS)), ("hour", 2), ("who", CODE), ("here", 1), ("asks", 1), ("progress", 1),
+for _name, _size in (("lacks", len(NEEDS)), ("hour", 2), ("who", CODE), ("here", 1), ("progress", 1),
                      ("work", 1), ("took", 1), ("way", len(WAYS) + len(OWN_WAYS)), ("facts", len(FACTS))):
     _at = max((s.stop for s in SENSED.values()), default=0)
     SENSED[_name] = slice(_at, _at + _size)
@@ -60,7 +64,8 @@ class World(toy.World):
         self._has_energy = torch.tensor([float(n == toy.ENERGY) for n in range(len(NEEDS))], device=self.device)
         self._book = {k: v.to(self.device) for k, v in library.items() if torch.is_tensor(v)}
         self._touch = torch.tensor([(*TOUCH.get(f, (0,) * 4), 0) for f in FACTS], device=self.device)
-        self._thread = torch.tensor(THREADS, device=self.device)
+        self._threads = torch.tensor(THREADS, device=self.device)
+        self.single = 0.0 if people else SINGLE  # where people are told apart there are several
         self._row = torch.arange(lives, device=self.device)
         # whose storylines there are to live through, person by person
         open_ = ~library["held"] if tales is None else tales.cpu()
@@ -112,6 +117,7 @@ class World(toy.World):
         numbers = torch.maximum((numbers + moved).clamp_max(1.0), -torch.eye(len(NUMBERS), device=self.device)[0])
         for i, person in enumerate(self.people):
             self.become(numbers, i, person)
+        thread = self._threads * (self._rand(n, 1) >= self.single)
         hour = book["hour"][self._tales[cast[:, 0]]] * math.pi / 12
         middle = torch.atan2(hour.sin().mean((1, 2)), hour.cos().mean((1, 2))) * 12 / math.pi
         new = {
@@ -122,7 +128,8 @@ class World(toy.World):
             "here": zero.bool(), "now": none.clone(), "light": none.clone(), "all": zero.bool(),
             "order": self._rand(n, IDEAS).argsort(1), "way": torch.full_like(none, len(WAYS) + REST - IDEAS),
             "they": none.clone(), "did": none.clone(), "read": torch.zeros(n, len(FACTS), device=self.device),
-            "story": self._tale(cast[:, self._thread]), "at": torch.zeros(n, len(THREADS), device=self.device).long(),
+            "thread": thread, "lit": torch.zeros_like(thread), "sits": zero.bool(), "words": none.clone(), "seen": none.clone(),
+            "story": self._tale(cast.gather(1, thread)), "at": torch.zeros(n, len(THREADS), device=self.device).long(),
         }
         kept, self.wake = getattr(self, "wake", None), new["wake"]
         start = torch.zeros(n, len(THREADS), device=self.device)
@@ -136,7 +143,7 @@ class World(toy.World):
         return self._book[name][self.story[self._row, self.now], self.at[self._row, self.now]]
 
     def who(self):
-        return self._thread[self.now]
+        return self.thread[self._row, self.now]
 
     def of(self, each):
         return each[self._row, self.who()]
@@ -161,9 +168,9 @@ class World(toy.World):
         angle = (self.wake + self.hour) * math.pi / 12
         return torch.cat([
             self.lacks(), torch.stack([angle.sin(), angle.cos()], 1), self.of(self.code) * here, here,
-            self.moment("asks").float()[:, None] * here, torch.stack([self.progress / STEPS, self.work, self.took], 1),
+            torch.stack([self.progress / STEPS, self.work, self.took], 1),
             toy._one(self.way, len(WAYS) + len(OWN_WAYS)), self.read,
-            text(self.moment("words")) * here, text(self.moment("seen")) * here, text(self.they), text(self.did)], 1)
+            text(self.words) * here, text(self.seen) * here, text(self.they), text(self.did)], 1)
 
     def step(self, action):
         assert self._recorded() or self.allowed().gather(1, action[:, None]).all(), "a choice that cannot be made"
@@ -209,7 +216,7 @@ class World(toy.World):
         self.read = torch.where(kept[:, None], self.read, then["read"] * written[:, None])
         self.way = way
         self.hour = self.hour + hours
-        self._go_on(here & ~thinks, thinks)
+        self._go_on(here & ~thinks, thinks, facts[:, FACTS.index("left")], goes)
         night = self.hour >= AWAKE
         needs = needs - night[:, None] * 0.5 * NIGHT * self.drain
         needs[:, toy.ENERGY] = torch.where(night, 1.0, needs[:, toy.ENERGY])
@@ -226,15 +233,21 @@ class World(toy.World):
         self._arrive()
         return self.obs(), reward, hours, done, info
 
-    def _go_on(self, over, thinks):
-        """The moment that is over is followed by the storyline's next, or by another storyline of that person."""
-        time = self.day * AWAKE + self.hour
+    def _go_on(self, over, thinks, left, goes):
+        """The moment that is over is followed by the storyline's next, or by another storyline of that person. A talk goes
+        on at once, unless they ``left``; if she ``goes`` they write again later."""
+        time = (self.day * AWAKE + self.hour)[:, None]
         this = toy._one(self.now, len(THREADS)).bool() & over[:, None]
-        at = self.at + this.long()
+        talk = self._book["talk"][self.story]
+        at = torch.where(this & talk & left[:, None], LONG, self.at + this.long())
         ended = at >= LONG
-        self.story = torch.where(ended, self._tale(self.cast[:, self._thread]), self.story)
+        self.story = torch.where(ended, self._tale(self.cast.gather(1, self.thread)), self.story)
         self.at = torch.where(ended, 0, at)
-        self.due = torch.where(this, self._due(self.story, self.at, time[:, None], ended), self.due)
+        due = self._due(self.story, self.at, time, ended)
+        on, more = this & talk & ~ended, this & talk & ended & ~left[:, None] & (self._rand(self.lives, 1) < MORE)
+        due = torch.where(more, time + 0.1, torch.where(on, torch.where(goes[:, None], time + 1.0, -1.0), due))
+        self.due = torch.where(this, due, self.due)
+        self.sits = torch.where(thinks, self.sits, on.any(1) & ~goes)
         self.here = self.here & ~over
         self.all = (self.all | thinks) & self.here
 
@@ -244,9 +257,16 @@ class World(toy.World):
         comes = ~self.here & ready.any(1)
         self.now = torch.where(comes, torch.where(ready, self.due, 1e9).argmin(1), self.now)
         self.here = self.here | comes
-        kinds = self.moment("kind")
+        kinds, row = self.moment("kind"), self._row
         light = self._draw(self.weights().gather(1, kinds))
+        begun = self._book["talk"][self.story[row, self.now]] & (self.at[row, self.now] > 0) & (self._rand() < STAYS)
+        light = torch.where(begun, self.lit[row, self.now], light)
         self.light = torch.where(comes, light, self.light)
+        self.lit = torch.where(toy._one(self.now, len(THREADS)).bool(), self.light[:, None], self.lit)
+        # in a talk their reaction and what they say next are one message
+        self.words = torch.where(comes, torch.where(self.sits & (self.they > 0), self.they, self.moment("words")), self.words)
+        seen = torch.where(self._rand() < UNSEEN, self.moment("less"), self.moment("seen"))
+        self.seen = torch.where(comes, seen, self.seen)
         self.order = torch.where(comes[:, None], self._rand(self.lives, IDEAS).argsort(1), self.order)
 
     def weights(self):

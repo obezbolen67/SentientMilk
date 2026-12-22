@@ -4,6 +4,9 @@ Every storyline is a JSON file (``people/PP_NN.json``, written apart and kept pr
 things she could do and three lights: what could really be going on behind the same words. Under each light stands what
 then happens for each of the five, as facts. Nothing here says whether any of it is good or bad.
 
+A storyline is four moments over days, or a talk: four in a row, minutes apart, with the same light behind them all. In a
+talk the reaction to what she did and the next message are one text, as in an app, where a person writes only once.
+
     python -m training.life.library FOLDER OUT.pt --model api:mongodb/voyage-4-large
     python -m training.life.library FOLDER OUT.pt --model Qwen/Qwen3-Embedding-0.6B
 
@@ -35,10 +38,12 @@ def read(folder):
     return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(Path(folder, "stories").glob("??_??.json"))]
 
 
-def heard(moment):
-    """What reaches her: their words, or what she can see happening; and what is on the screen."""
-    seen = "; ".join(x for x in (moment["event"], moment["window"], moment["music"] and "music: " + moment["music"]) if x)
-    return moment["arrives"].strip(), seen
+def around(moment, talk):
+    """What she notices besides words, as an app can tell it: a report of her own work, the window in front, the music.
+    And the same without the window and music, which an app often cannot tell. Until 2026-12-22 she also got what the
+    writer saw ("he reaches for the mug"): no app knows that."""
+    report = moment["event"].strip() if talk else ""
+    return "; ".join(x for x in (report, moment["window"], moment["music"] and "music: " + moment["music"]) if x), report
 
 
 def tensors(folder, embed):
@@ -48,20 +53,22 @@ def tensors(folder, embed):
 
     def at(text):
         return texts.setdefault(text.strip(), len(texts))
-    rows = {k: [] for k in ("words", "seen", "ideas", "ways", "asks", "days", "hour", "kind", "they", "minutes", "facts", "likes")}
+    rows = {k: [] for k in ("words", "seen", "less", "ideas", "ways", "days", "hour", "kind", "they", "minutes", "facts", "likes")}
     for story in stories:
-        for m in story["moments"]:
-            words, seen = heard(m)
-            rows["words"].append(at(words))
+        talk = "lights" in story
+        for m, following in zip(story["moments"], [*story["moments"][1:], None]):
+            seen, less = around(m, talk)
+            rows["words"].append(at(m["arrives"]))
             rows["seen"].append(at(seen))
+            rows["less"].append(at(less))
+            more = "\n" + following["arrives"] if talk and following else ""
             rows["ideas"].append([at(c["does"]) for c in m["could"]])
             rows["ways"].append([WAYS.index(c["way"]) if c["way"] in WAYS else 0 for c in m["could"]])
-            rows["asks"].append(bool(m["asks_something"]))
             rows["days"].append(float(m["days_later"]))
             rows["hour"].append(float(m["hour"]))
             then = [x["then"] for x in m["lights"]]
             rows["kind"].append([KINDS.index(x["kind"]) for x in m["lights"]])
-            rows["they"].append([[at(t["they"]) for t in x] for x in then])
+            rows["they"].append([[at(t["they"] + more) for t in x] for x in then])
             rows["minutes"].append([[float(t["minutes"]) for t in x] for x in then])
             rows["facts"].append([[[f in t["facts"] for f in FACTS] for t in x] for x in then])
             rows["likes"].append([[float(t["likes_M"]) for t in x] for x in then])
@@ -76,7 +83,7 @@ def tensors(folder, embed):
         held.append(p in HELD_PEOPLE or turn[p] % HELD_STORIES == 4)
     return {**{k: v.view(len(stories), LONG, *v.shape[1:]) for k, v in kept.items()},
             "text": torch.cat([torch.zeros(1, vectors.shape[1]), vectors.cpu().float()]), "texts": every,
-            "person": torch.tensor(who), "held": torch.tensor(held),
+            "talk": torch.tensor(["lights" in s for s in stories]), "person": torch.tensor(who), "held": torch.tensor(held),
             "numbers": torch.tensor([[float(p["numbers"][n]) for n in NUMBERS] for p in people])}
 
 
