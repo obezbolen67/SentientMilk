@@ -1,0 +1,177 @@
+"""The toy brain, larger, among real words.
+
+New here: she chooses between ideas, any number of them, and looks at each on its own. For each idea the hippocampus
+also brings back what came of it when she did something like it before, as rats at a fork run through each way in turn
+(Johnson and Redish 2007). What makes two moments, or two deeds, alike is learned.
+"""
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from training.toy import brain as toy
+from training.toy.brain import GUESSERS, LIKENESS, MOMENTS, SPANS
+
+from .world import OPTIONS, PLAIN, SENSED, TEXTS
+
+UNITS = 96
+ROUND = 20  # moments until the memory's newest are put with the rest
+
+
+class Both(nn.Module):
+    """Takes in what she senses. The few plain numbers and the many of the texts each have a way of their own, or
+    the texts drowned the rest."""
+
+    def __init__(self, texts, out, extra=0, bias=True):
+        super().__init__()
+        self.stop = PLAIN + texts
+        self.plain, self.words = nn.Linear(PLAIN + extra, out, bias), nn.Linear(texts, out, False)
+
+    def forward(self, x):
+        return self.plain(torch.cat([x[..., :PLAIN], x[..., self.stop:]], -1)) + self.words(x[..., PLAIN:self.stop])
+
+
+class Each(nn.Module):
+    """Says something of every idea, each looked at on its own. ``back``: how much of a memory comes with it."""
+
+    def __init__(self, width, option, back, out, hidden=128):
+        super().__init__()
+        self.here, self.idea, self.out = nn.Linear(width, hidden), nn.Linear(option, hidden), nn.Linear(hidden, out)
+        self.back = nn.Linear(back, hidden) if back else None
+
+    def forward(self, regions, options, back=None):
+        seen = self.here(regions)[:, None] + self.idea(options)
+        return self.out(torch.tanh(seen if self.back is None else seen + self.back(back)))
+
+
+class _Words:
+    """What both networks share: which part of a moment is foreseen, and how she knows what she did."""
+
+    def _speaks(self, dim, width):
+        self.dim, self.option = dim, dim + SENSED["way"].stop - SENSED["way"].start
+        self.guess = nn.Sequential(nn.Linear(width + self.option, 256), nn.Tanh(), nn.Linear(256, GUESSERS * (PLAIN + dim)))
+
+    def text(self, obs, name):
+        at = PLAIN + TEXTS.index(name) * self.dim
+        return obs[..., at:at + self.dim]
+
+    def did(self, obs):
+        """What she did last, told as an idea is."""
+        return torch.cat([self.text(obs, "did"), obs[..., SENSED["way"]]], -1)
+
+    def comes(self, obs):
+        """She tries to foresee how she will be, what will have happened and what they will say."""
+        return torch.cat([obs[..., :PLAIN], self.text(obs, "they")], -1)
+
+    def level(self, each):
+        return each[..., :PLAIN].mean(-1) + 0.1 * each[..., PLAIN:].mean(-1)
+
+    def guessed(self, regions, obs):
+        return self.guess(torch.cat([regions, self.did(obs)], 1)).view(-1, GUESSERS, PLAIN + self.dim)
+
+
+class Brain(_Words, toy.Brain):
+    def __init__(self, dim, units=UNITS):
+        texts = len(TEXTS) * dim
+        super().__init__(PLAIN + texts, OPTIONS, units)
+        self._speaks(dim, units)
+        self.is_word.zero_()  # real sentences reach her senses: what words mean is knowledge, not a feeling
+        self.on = torch.ones(5)  # the last: memory of each idea
+        self.senses = Both(texts, 3 * units, extra=2)
+        self.alike, self.done = Both(texts, LIKENESS, bias=False), nn.Linear(self.option, LIKENESS, bias=False)
+        self.recalled = Both(texts, 3 * units)
+        self.worth = Each(units, self.option, PLAIN + dim, len(SPANS))
+        self.choose = Each(2 * units, self.option, PLAIN + dim, 1)
+        nn.init.zeros_(self.choose.out.weight)
+
+    def _moments(self, zero):
+        """One long row of moments: what came of each is the next. What is added within a round of learning (``new``)
+        lies apart, so that the rest is one unchanging block and not a copy for every step."""
+        return {"stored": zero(MOMENTS + 1, self.obs), "stamp": zero(MOMENTS)}
+
+    def _begin(self, state, fresh):
+        # a moment without a stamp does not come back: the large block of them need not be wiped
+        apart = {k: v for k, v in state.items() if k in ("stored", "keys", "new", "options")}
+        return {**apart, **{k: torch.where(fresh.view(-1, *[1] * (v.dim() - 1)), 0.5 if k == "levels" else 0.0, v)
+                            for k, v in state.items() if k not in apart}}
+
+    def keep(self, state):
+        if "new" not in state:
+            return state
+        stored = torch.cat([state["stored"], state["new"]], -2)[..., -(MOMENTS + 1):, :]
+        rest = {k: v for k, v in state.items() if k not in ("new", "keys")}
+        return {**rest, "stored": stored, "stamp": state["stamp"][..., -MOMENTS:]}
+
+    def _key(self, then, after):
+        """What a moment is found by: how it was, and what she did in it."""
+        return F.normalize(self.alike(then) + self.done(self.did(after)), dim=-1)
+
+    def _remember(self, s, obs, levels):
+        stored, new = s["stored"], s.get("new")
+        keys = s["keys"] if new is not None else self._key(stored[:, :-1], stored[:, 1:])
+        last = stored[:, -1] if new is None else new[:, -1]
+        keys = torch.cat([keys, self._key(last, obs)[:, None]], 1)
+        new = obs[:, None] if new is None else torch.cat([new, obs[:, None]], 1)
+        # a life's first moment follows nothing
+        stamp = torch.cat([s["stamp"], levels[:, 2:3].clamp_min(1e-3) * (s["lived"] > 0)[:, None]], 1)
+        there, now = (stamp > 0)[:, None], self.alike(obs)[:, None]
+        # once for the moment as it is, and once for each idea
+        asks = F.normalize(torch.cat([now, now + self.done(s["options"])], 1), dim=2)
+        weigh = 4.0 * self.sharp.exp() * asks @ keys.transpose(1, 2) + self.stamps * stamp[:, None]
+        weigh = torch.softmax(weigh.masked_fill(~there, -1e9), 2) * there
+        old = stored.shape[1] - 1
+        back = weigh[:, :, :old] @ stored[:, 1:] + weigh[:, :, old:] @ new
+        return back[:, 0] * self.on[2], {"stored": stored, "new": new, "keys": keys, "stamp": stamp, "options": s["options"],
+                                         "came": self.comes(back[:, 1:]) * self.on[2] * self.on[4]}
+
+    def _decide(self, h, weigh, memory):
+        told = memory["options"], memory["came"]
+        worths = self.worth(h[:, self.at_valuing], *told).transpose(1, 2)
+        chosen = self.choose(torch.cat([h[:, self.at_striatum], h[:, self.at_cingulate]], 1), *told)[:, :, 0]
+        return chosen + self.trust_worth.exp() * weigh(worths.detach()), worths
+
+    def forward(self, state, obs, reward, hours, fresh, allowed, chart, options, hold=None):
+        if "new" in state and state["new"].shape[1] >= ROUND and not torch.is_grad_enabled():
+            state = self.keep(state)
+        state, out = super().forward({**state, "options": options}, obs, reward, hours, fresh, allowed, chart, hold)
+        return {k: v for k, v in state.items() if k not in ("options", "came")}, out
+
+
+class Plain(_Words, toy._Net):
+    """The same senses, tasks and training; no regions, no chemicals, no memory but its own state."""
+
+    def __init__(self, dim, width):
+        super().__init__()
+        texts = len(TEXTS) * dim
+        self.obs, self.width = PLAIN + texts, width
+        self._speaks(dim, width)
+        self.senses, self.cell = Both(texts, width, extra=2), nn.GRUCell(width, width)
+        self.value = nn.Linear(width, len(SPANS))
+        self.worth, self.choose = Each(width, self.option, 0, len(SPANS)), Each(width, self.option, 0, 1)
+        nn.init.zeros_(self.choose.out.weight)
+
+    def start(self, lives, device):
+        return {"h": torch.zeros(lives, self.width, device=device)}
+
+    def forward(self, state, obs, reward, hours, fresh, allowed, chart, options, hold=None):
+        h = state["h"] * ~fresh[:, None]
+        guesses = self.guessed(h, obs)
+        h = self.cell(torch.tanh(self.senses(torch.cat([obs, reward[:, None], hours[:, None] / 8.0], 1))), h)
+        logits = self.choose(h, options)[:, :, 0].masked_fill(~allowed, -1e9)
+        return {"h": h}, toy.Out(logits, self.value(h), self.worth(h, options).transpose(1, 2), guesses)
+
+
+def make(kind, dim, units=UNITS):
+    """``brain``, ``plain`` (as many connections as the brain), or a brain without a part: ``brain-receptors``,
+    ``brain-fast``, ``brain-memory``, ``brain-ideas`` (it does not remember for each idea what came of the like)."""
+    brain = Brain(dim, units)
+    if kind == "plain":
+        width = units
+        while Plain(dim, width + 32).size() <= brain.size():
+            width += 32
+        return Plain(dim, width)
+    without = kind.partition("-")[2]
+    assert without in ("", "receptors", "fast", "memory", "ideas")
+    for i, part in enumerate(("receptors", "fast", "memory", None, "ideas")):
+        brain.on[i] = without != part
+    return brain

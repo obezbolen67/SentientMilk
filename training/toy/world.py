@@ -94,6 +94,10 @@ class World:
         self._order = torch.arange(PEOPLE, device=self.device)
         self.reset()
 
+    def given(self):
+        """What she gets besides her senses: what can be done now, and who she is."""
+        return self.allowed(), self.chart
+
     def held(self):
         """What changes from step to step, by name."""
         return {k: v for k, v in vars(self).items() if torch.is_tensor(v) and k[0] != "_"}

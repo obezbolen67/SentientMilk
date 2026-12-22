@@ -46,16 +46,16 @@ HOLDS = {"thalamus": (0.5, 2.0), "cortex": (1.0, 10.0), "hypothalamus": (1.0, 30
 Out = namedtuple("Out", "logits values worths guesses")
 
 
-def _units(names, count=UNITS):
-    return torch.cat([torch.arange(count) + REGIONS.index(n) * UNITS for n in names])
+def _units(names, units, count=None):
+    return torch.cat([torch.arange(count or units) + REGIONS.index(n) * units for n in names])
 
 
-def pathways():
+def pathways(units=UNITS):
     """[to, from], unit by unit: True where a connection exists."""
     mask = torch.zeros(len(REGIONS), len(REGIONS), dtype=torch.bool)
     for to, sources in PATHS.items():
         mask[REGIONS.index(to), [REGIONS.index(s) for s in (to, *sources)]] = True
-    return mask.repeat_interleave(UNITS, 0).repeat_interleave(UNITS, 1)
+    return mask.repeat_interleave(units, 0).repeat_interleave(units, 1)
 
 
 class _Net(nn.Module):
@@ -70,6 +70,18 @@ class _Net(nn.Module):
         nn.init.zeros_(self.choose.weight)
         self.obs, self.actions = obs, actions
 
+    def comes(self, obs):
+        """What of a moment she tries to foresee: here all of it."""
+        return obs
+
+    def level(self, each):
+        """One number from what stands for each thing foreseen."""
+        return each.mean(-1)
+
+    def keep(self, state):
+        """The state between two rounds of learning, in the form it had at the start."""
+        return state
+
     def guessed(self, regions, obs):
         """What she took to come next, from what she did (told in ``obs``): one guess each, [lives, 5, obs]."""
         did = obs[:, SENSED["did"]]
@@ -77,19 +89,19 @@ class _Net(nn.Module):
 
 
 class Brain(_Net):
-    def __init__(self, obs, actions):
+    def __init__(self, obs, actions, units=UNITS):
         super().__init__()
-        n, k, r = len(REGIONS) * UNITS, len(CHEMICALS), len(REGIONS)
-        mask = pathways()
+        self.units, n, k, r = units, len(REGIONS) * units, len(CHEMICALS), len(REGIONS)
+        mask = pathways(units)
         self.register_buffer("mask", mask.repeat(3, 1))
-        self.register_buffer("fast_units", _units(FAST, UNITS // 2))
+        self.register_buffer("fast_units", _units(FAST, units, units // 2))
         self.register_buffer("clears", torch.tensor(CLEARS))
         for name in ("valuing", "striatum", "cortex", "cingulate"):
-            self.register_buffer("at_" + name, _units((name,)))
+            self.register_buffer("at_" + name, _units((name,), units))
         # three sets: what a unit would become, how much it keeps, how much it listens to the others
         self.across = nn.Parameter(torch.randn(3 * n, n) / mask.float().sum(1).repeat(3)[:, None].sqrt())
-        self.senses, self.body = nn.Linear(obs + 2, 3 * UNITS), nn.Linear(len(NEEDS) + 1, 3 * UNITS)
-        lasts = torch.cat([torch.logspace(math.log10(a), math.log10(b), UNITS) for a, b in map(HOLDS.get, REGIONS)])
+        self.senses, self.body = nn.Linear(obs + 2, 3 * units), nn.Linear(len(NEEDS) + 1, 3 * units)
+        lasts = torch.cat([torch.logspace(math.log10(a), math.log10(b), units) for a, b in map(HOLDS.get, REGIONS)])
         moves = 1.0 - torch.exp(-1.0 / (CYCLES * lasts))
         self.bias = nn.Parameter(torch.cat([torch.zeros(n), torch.log(moves / (1.0 - moves)), torch.zeros(n)]))
         self.register_buffer("bursts", torch.tensor([0.0, 0.0, 1.0, 1.0, 0.0]))  # which are there at once
@@ -102,7 +114,7 @@ class Brain(_Net):
         # What makes two moments alike is learned; what is stored is only what she sensed, and what she sensed next
         self.alike = nn.Linear(obs, LIKENESS, bias=False)
         self.sharp, self.stamps = nn.Parameter(torch.tensor(1.0)), nn.Parameter(torch.tensor(0.0))
-        self.recalled = nn.Linear(obs, 3 * UNITS)
+        self.recalled = nn.Linear(obs, 3 * units)
         # quiet at birth: what each chemical does is learned. Ten times louder, she learned to know nobody
         self.receptors = nn.Parameter(0.03 * torch.randn(len(ACTS_ON), 2, k, r))
         self.fast_strength = nn.Parameter(0.05 * torch.randn(len(self.fast_units), len(self.fast_units)))
@@ -111,8 +123,8 @@ class Brain(_Net):
         self.patience = nn.Parameter(torch.zeros(len(SPANS)))
         self.tilt, self.trust_worth = nn.Parameter(torch.tensor(0.0)), nn.Parameter(torch.tensor(-1.0))
         nn.init.normal_(self.release.weight, std=0.01)
-        self._heads(UNITS, obs, actions)
-        self.choose = nn.Linear(2 * UNITS, actions)
+        self._heads(units, obs, actions)
+        self.choose = nn.Linear(2 * units, actions)
         nn.init.zeros_(self.choose.weight)
 
     def size(self):
@@ -123,11 +135,19 @@ class Brain(_Net):
         return self.across * self.mask
 
     def start(self, lives, device):
-        n, f = len(REGIONS) * UNITS, len(self.fast_units)
+        n, f = len(REGIONS) * self.units, len(self.fast_units)
         zero = lambda *shape: torch.zeros(lives, *shape, device=device)  # noqa: E731
         return {"h": zero(n), "fast": zero(f, f), "trace": zero(f, f), "levels": zero(len(CHEMICALS)) + 0.5,
-                "value": zero(), "good": zero(), "met": zero(), "tired": zero(), "lived": zero(),
-                "moment": zero(self.obs), "stored": zero(MOMENTS, 2 * self.obs), "stamp": zero(MOMENTS)}
+                "value": zero(), "good": zero(), "met": zero(), "tired": zero(), "lived": zero(), **self._moments(zero)}
+
+    def _moments(self, zero):
+        """An empty memory."""
+        return {"moment": zero(self.obs), "stored": zero(MOMENTS, 2 * self.obs), "stamp": zero(MOMENTS)}
+
+    def _begin(self, state, fresh):
+        """The state, wiped where a new life begins."""
+        new = self.start(len(fresh), fresh.device)
+        return {k: torch.where(fresh.view(-1, *[1] * (v.dim() - 1)), new[k], v) for k, v in state.items()}
 
     def felt(self, levels, chart=None):
         """What the chemicals do in each region: [lives, ACTS_ON, regions]. ``chart``: how strongly this being's
@@ -168,9 +188,9 @@ class Brain(_Net):
         """The chemicals' levels now, but for news of this moment's worth (``_news``). What sets each off is fixed;
         the regions and the other chemicals add a learned, bounded part."""
         known = (s["lived"] > 0).float()
-        wrong = ((obs - guesses.mean(1)) ** 2).mean(1).detach() * known
+        wrong = self.level((self.comes(obs) - guesses.mean(1)) ** 2).detach() * known
         surprise = torch.tanh(10.0 * self.burst[1].exp() * wrong)
-        unsure = torch.tanh(100.0 * self.burst[2].exp() * guesses.var(1).mean(1).detach()) * known
+        unsure = torch.tanh(100.0 * self.burst[2].exp() * self.level(guesses.var(1)).detach()) * known
         slow = 1.0 - torch.exp(-hours / 24.0)
         good = s["good"] + slow * (torch.tanh(reward) - s["good"])
         met = s["met"] + slow * (torch.exp(-4.0 * drive(obs[:, SENSED["lacks"]])) - s["met"])
@@ -191,22 +211,28 @@ class Brain(_Net):
         first = torch.arange(len(CHEMICALS), device=levels.device) == 0
         return torch.where(first, (levels + 0.4 * better[:, None]).clamp(0.0, 1.0), levels)
 
+    def _decide(self, h, weigh, memory):
+        """How much she leans to each thing she could do, and what she takes each to be worth. ``weigh``: makes one
+        worth of the three spans'. ``memory``: what ``_remember`` gave besides."""
+        worths = self.worth(h[:, self.at_valuing]).view(-1, len(SPANS), self.actions)
+        logits = self.choose(torch.cat([h[:, self.at_striatum], h[:, self.at_cingulate]], 1))
+        return logits + self.trust_worth.exp() * weigh(worths.detach()), worths
+
     def forward(self, state, obs, reward, hours, fresh, allowed, chart=None, hold=None):
-        new = self.start(len(obs), obs.device)
-        s = {k: torch.where(fresh.view(-1, *[1] * (v.dim() - 1)), new[k], v) for k, v in state.items()}
+        units, s = self.units, self._begin(state, fresh)
         guesses = self.guessed(s["h"][:, self.at_cortex], obs)
         levels, slow = self._release(s, obs, guesses, reward, hours)
         levels = self._hold(levels, hold)
         gain, threshold, leak, listens, learns = (
-            x.repeat_interleave(UNITS, 1) for x in self.felt(levels, chart).unbind(1))
+            x.repeat_interleave(units, 1) for x in self.felt(levels, chart).unbind(1))
         old, f = s["h"], self.fast_units
-        outer = old.new_zeros(len(obs), 3, len(REGIONS), UNITS)
+        outer = old.new_zeros(len(obs), 3, len(REGIONS), units)
         body = torch.cat([obs[:, :len(NEEDS)], hours[:, None] / 8.0], 1)
         outer[:, :, REGIONS.index(SENSES)] = self.senses(
-            torch.cat([self._wordless(obs), reward[:, None], hours[:, None] / 8.0], 1)).view(-1, 3, UNITS)
-        outer[:, :, REGIONS.index(BODY)] = self.body(body).view(-1, 3, UNITS)
+            torch.cat([self._wordless(obs), reward[:, None], hours[:, None] / 8.0], 1)).view(-1, 3, units)
+        outer[:, :, REGIONS.index(BODY)] = self.body(body).view(-1, 3, units)
         back, memory = self._remember(s, obs, levels)
-        outer[:, :, REGIONS.index(MEMORY)] = self.recalled(self._wordless(back)).view(-1, 3, UNITS)
+        outer[:, :, REGIONS.index(MEMORY)] = self.recalled(self._wordless(back)).view(-1, 3, units)
         outer = outer.flatten(2)
         wired, quick = self.wired(), self.fast_strength * s["fast"] * self.on[1]
         listens, gain, h = torch.exp(listens), torch.exp(gain), old
@@ -217,8 +243,7 @@ class Brain(_Net):
             would = would.index_add(1, f, torch.bmm(quick, h[:, f, None])[:, :, 0].to(would.dtype))
             move = torch.sigmoid(keep + outer[:, 1] + leak)
             h = (1 - move) * h + move * torch.tanh(gain * (would - threshold))
-        valuing = h[:, self.at_valuing]
-        values = self.value(valuing)
+        values = self.value(h[:, self.at_valuing])
         calm = levels
         levels = self._hold(self._news(s, levels, values[:, 1], reward, hours), hold)
         # what was just active together, changed by how much better than expected it went
@@ -229,12 +254,10 @@ class Brain(_Net):
         # the nearer its limit, the less a connection still grows
         fast = 0.995 * s["fast"] + change * (1.0 - change.detach().sign() * s["fast"] / LIMIT)
         fast = fast.clamp(-LIMIT, LIMIT)
-        worths = self.worth(valuing).view(-1, len(SPANS), self.actions)
         # how much later counts against now: serotonin's part is learned, and may be nothing
         spans = torch.softmax(self.patience + self.tilt * (levels[:, 1:2] - 0.5) * 4.0 * self.later, 1)
-        weighed = (spans[:, :, None] * worths.detach()).sum(1)
-        logits = self.choose(torch.cat([h[:, self.at_striatum], h[:, self.at_cingulate]], 1))
-        logits = (logits + self.trust_worth.exp() * weighed).masked_fill(~allowed, -1e9)
+        logits, worths = self._decide(h, lambda worths: (spans[:, :, None] * worths).sum(1), memory)
+        logits = logits.masked_fill(~allowed, -1e9)
         state = {"h": h, "fast": fast, "trace": trace, "levels": levels, "value": values[:, 1].detach(),
                  "lived": s["lived"] + 1.0, **slow, **memory}
         return state, Out(logits, values, worths, guesses)

@@ -135,6 +135,9 @@ class World(toy.World):
         here = self.here[:, None]
         return torch.cat([here & (shown | self.all[:, None]), here, here, ~here, ~here, here & ~self.all[:, None]], 1)
 
+    def given(self):
+        return self.allowed(), self.chart, self.options()
+
     def options(self):
         """What she can choose from: what each is as a text, and in which way it is done. [lives, OPTIONS, text + ways]."""
         text = self._text(self.moment("ideas")) * self.here[:, None, None]
@@ -183,6 +186,7 @@ class World(toy.World):
         now = toy._one(self.who(), OTHERS) * here[:, None]
         rough = (facts[:, FACTS.index("overruled")] | facts[:, FACTS.index("insulted")] | (then["likes"] < 0) & written).float()
         info = {"here": here.clone(), "who": self.who(), "person": self.of(self.cast), "facts": facts, "way": way, "written": written,
+                "tried": written, "met": facts[:, FACTS.index("answered")],
                 "kind": self.moment("kind").gather(1, self.light[:, None])[:, 0], "likes": likes, "day": self.day.clone(),
                 "hour": self.hour.clone()}
         self.bond = (self.bond + 0.04 * now * likes[:, None]).clamp(-0.5, 0.5)

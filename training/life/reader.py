@@ -67,14 +67,22 @@ def train(library, without=(), rounds=1500, device="cuda", seed=0):
 
 
 @torch.no_grad()
-def shelve(library, net, size=128):
-    """The library as the world takes it: each text by its ``size`` main directions (those of the texts she may meet in
-    training; no text stays nothing), and what the reader makes of every exchange, right or wrong."""
+def guesses(net, library):
+    """What the reader makes of every exchange, held back or not."""
     device = next(net.parameters()).device
-    # of the exchanges of a storyline, all are read: held back only means that nothing learned from them
-    everything = {**library, "held": torch.zeros_like(library["held"])}
-    told, facts = exchanges(everything, False)
-    read = torch.cat([net(*(x[i:i + 8192].to(device) for x in told)).sigmoid().cpu() for i in range(0, len(facts), 8192)])
+    told, facts = exchanges({**library, "held": torch.zeros_like(library["held"])}, False)
+    read = [net(*(x[i:i + 8192].to(device) for x in told)).sigmoid().cpu() for i in range(0, len(facts), 8192)]
+    return torch.cat(read).view(library["facts"].shape)
+
+
+def shelve(library, net, size=128, parts=5, **how):
+    """The library as the world takes it: each text by its ``size`` main directions (those of the texts she may meet in
+    training; no text stays nothing), and what a reader makes of every exchange, right or wrong. What the reader learned
+    from it reads too well: each fifth of that is read by another one, taught without it."""
+    read, turn = guesses(net, library), torch.arange(len(library["held"])) % parts
+    for part in range(parts):
+        mine = ~library["held"] & (turn == part)
+        read[mine] = guesses(train({**library, "held": library["held"] | mine}, **how), library)[mine]
     text, open_ = library["text"], ~library["held"]
     met = torch.cat([library[k][open_].flatten() for k in ("words", "seen", "ideas", "they")]).unique()
     met = text[met[met > 0]]
@@ -83,7 +91,7 @@ def shelve(library, net, size=128):
     small = (text - middle) @ main.T
     small[0] = 0.0
     scale = ((met - middle) @ main.T).std()
-    return {**library, "text": small / scale, "read": read.view(library["facts"].shape), "main": main, "middle": middle,
+    return {**library, "text": small / scale, "read": read, "main": main, "middle": middle,
             "scale": scale}
 
 
@@ -110,6 +118,7 @@ if __name__ == "__main__":
     ask = argparse.ArgumentParser()
     ask.add_argument("library")
     ask.add_argument("--out")
+    ask.add_argument("--shelf", help="where to put the library as the world takes it")
     ask.add_argument("--device", default="cuda")
     told = ask.parse_args()
     library = torch.load(told.library, weights_only=True)
@@ -122,3 +131,5 @@ if __name__ == "__main__":
             if told.out:
                 torch.save({"weights": {k: v.cpu() for k, v in net.state_dict().items()}, "dim": net.dim,
                             "model": library["model"], "judged": found}, told.out)
+            if told.shelf:
+                torch.save(shelve(library, net, device=told.device), told.shelf)

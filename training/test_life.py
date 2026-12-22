@@ -8,6 +8,8 @@ import torch
 from training.life import library as shelf
 from training.life import reader
 from training.life import world as living
+from training.life.brain import ROUND, make
+from training.life.train import teach
 
 
 def _numbers(texts):
@@ -53,10 +55,10 @@ def test_the_reader_learns_what_happened(folder):
 
 def test_the_shelf_keeps_nothing_as_nothing(folder):
     told = shelf.tensors(folder, _numbers)
-    small = reader.shelve(told, reader.train(told, rounds=100, device="cpu"), size=16)
+    small = reader.shelve(told, reader.train(told, rounds=100, device="cpu"), size=16, parts=2, rounds=60, device="cpu")
     assert small["text"].shape == (len(told["texts"]), 16) and small["text"][0].abs().sum() == 0
     right = (small["read"] > 0.5) == told["facts"]
-    assert right.float().mean() > 0.95
+    assert right.float().mean() > 0.9
 
 
 def _book(people=4, each=3):
@@ -169,3 +171,71 @@ def test_whether_they_are_pleased_is_not_in_her_reward():
     pleased = [living.World({**book, "likes": x}, 64, pleaser=True) for x in (book["likes"], torch.zeros_like(book["likes"]))]
     given = [[w.step(w.allowed().float().argmax(1))[1] for _ in range(20)] for w in pleased]
     assert not torch.equal(torch.stack(given[0]), torch.stack(given[1]))
+
+
+def _think(net, world, steps, state=None, chosen=None):
+    """Lives ``steps`` moments; ``chosen``: what to do each time, else what she chooses."""
+    state, obs = state or net.start(world.lives, "cpu"), world.obs()
+    reward, hours, fresh = torch.zeros(world.lives), torch.full((world.lives,), 0.25), torch.ones(world.lives).bool()
+    outs, did = [], []
+    for t in range(steps):
+        state, out = net(state, obs, reward, hours, fresh, *world.given())
+        action = chosen[t] if chosen else world._draw(out.logits.detach().softmax(1))
+        obs, reward, hours, fresh, _ = world.step(action)
+        outs.append(out)
+        did.append(action)
+    return state, outs, did
+
+
+@pytest.mark.parametrize("kind", ["brain", "plain", "brain-memory"])
+def test_she_can_live_and_learn_among_them(kind):
+    torch.manual_seed(0)
+    net = make(kind, 8, 16)
+    world = living.World(_book(), 8)
+    before = [p.detach().clone() for p in net.parameters()]
+    curve, = teach([net], world, 8 * ROUND * 3)
+    assert all(torch.isfinite(torch.tensor(list(c.values()))).all() for c in curve)
+    moved = [name for (name, p), old in zip(net.named_parameters(), before) if not torch.equal(p, old)]
+    assert any("choose" in m for m in moved) and any("guess" in m for m in moved)
+    if kind == "brain":
+        assert any("alike" in m for m in moved) and any("done" in m for m in moved)
+
+
+def test_putting_the_newest_moments_away_changes_nothing():
+    """The memory's two halves are only a way to save room."""
+    outs = []
+    for often in (1, 7, 1000):
+        torch.manual_seed(0)
+        net, world = make("brain", 8, 16).eval(), living.World(_book(), 8, seed=3)
+        state, obs = net.start(8, "cpu"), world.obs()
+        reward, hours, fresh = torch.zeros(8), torch.full((8,), 0.25), torch.ones(8).bool()
+        for t in range(40):
+            state, out = net(state, obs, reward, hours, fresh, *world.given())
+            state = net.keep(state) if t % often == often - 1 else state
+            obs, reward, hours, fresh, _ = world.step(world.allowed().float().argmax(1))
+        outs.append(torch.cat([out.values, out.guesses.flatten(1)], 1))
+    assert torch.allclose(outs[0], outs[1], atol=1e-5) and torch.allclose(outs[0], outs[2], atol=1e-5)
+
+
+def test_a_new_life_remembers_nothing_of_the_last():
+    torch.manual_seed(0)
+    net, world = make("brain", 8, 16).eval(), living.World(_book(), 8)
+    with torch.no_grad():
+        state, _, _ = _think(net, world, 30)
+        given = world.obs(), torch.zeros(8), torch.full((8,), 0.25), torch.ones(8).bool(), *world.given()
+        again, new = net(state, *given)[1], net(net.start(8, "cpu"), *given)[1]
+    assert torch.allclose(again.values, new.values, atol=1e-5) and torch.allclose(again.guesses, new.guesses, atol=1e-5)
+
+
+def test_where_an_idea_stands_in_the_list_does_not_matter():
+    torch.manual_seed(0)
+    net, world = make("brain", 8, 16).eval(), living.World(_book(), 8, blur=0.0)
+    torch.nn.init.normal_(net.choose.out.weight, std=0.1)  # at birth she leans to nothing
+    with torch.no_grad():
+        state, _, _ = _think(net, world, 30)
+        can, chart, options = world.given()
+        order = torch.randperm(living.OPTIONS)
+        sensed = world.obs(), torch.zeros(8), torch.full((8,), 0.25), torch.zeros(8).bool()
+        one, other = net(state, *sensed, can, chart, options)[1], net(state, *sensed, can[:, order], chart, options[:, order])[1]
+    assert torch.allclose(one.logits[:, order], other.logits, atol=1e-4)
+    assert torch.allclose(one.worths[:, :, order], other.worths, atol=1e-5)

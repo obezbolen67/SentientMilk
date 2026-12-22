@@ -75,20 +75,28 @@ def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", pleaser=
     written in it, it ends.
     ``record``: let the card replay a recorded round. Returns [(network, curve)]."""
     assert max(seeds) < EXAM_SEEDS
-    kinds, many = [kind] * len(seeds) if isinstance(kind, str) else list(kind), len(seeds)
-    nets = []
+    kinds, nets = [kind] * len(seeds) if isinstance(kind, str) else list(kind), []
     for seed, name in zip(seeds, kinds):
         torch.manual_seed(seed)
         nets.append(make(name).to(device))
+    world = World(len(seeds) * lives, device, seed=seeds[0], pleaser=pleaser)
+    curves = teach(nets, world, steps, rate, share, pause, record, None if quiet else list(zip(kinds, seeds)))
+    return list(zip(nets, curves))
+
+
+def teach(nets, world, steps, rate=3e-3, share=1.0, pause=None, record=True, names=None):
+    """Teach ``nets`` side by side, each with its share of the ``world``'s lives. ``names``: of each, to print how it
+    goes. Returns how it went for each."""
+    many, device = len(nets), world.device
+    lives = world.lives // many
     own, given = stack_module_state(nets)
     think = vmap(lambda p, b, *told: functional_call(nets[0], (p, b), told))
     apart = lambda x: x.view(many, lives, *x.shape[1:])  # noqa: E731  one row of lives for each network
-    world = World(many * lives, device, seed=seeds[0], pleaser=pleaser)
     obs = world.reset(scatter=True)
     reward, hours = torch.zeros(many * lives, device=device), torch.full((many * lives,), 0.25, device=device)
     fresh = torch.ones(many * lives, dtype=torch.bool, device=device)
     state = {k: v.expand(many, *v.shape).clone() for k, v in nets[0].start(lives, device).items()}
-    on_card = torch.device(device).type == "cuda"
+    on_card = device.type == "cuda"
     speed, free = torch.tensor(rate, device=device), torch.tensor(0.022, device=device)
     learner = torch.optim.Adam(own.values(), lr=speed, eps=1e-5, capturable=on_card)
     rounds, spans = steps // (lives * WINDOW), torch.tensor(SPANS, device=device)
@@ -98,7 +106,7 @@ def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", pleaser=
     curves, started, graph = [[] for _ in nets], time.time(), None
 
     def moment(state, *sensed):
-        return think(own, given, state, *map(apart, (*sensed, world.allowed(), world.chart)))
+        return think(own, given, state, *map(apart, (*sensed, *world.given())))
 
     def window():
         """One round: WINDOW moments of every life, then one step of learning. It starts from the tensors above and
@@ -108,7 +116,8 @@ def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", pleaser=
         for _ in range(WINDOW):
             before = sensed
             now, out = moment(now, *before)
-            wrong = wrong + (((out.guesses - apart(before[0])[:, :, None]) ** 2).mean(3) * hears
+            came = nets[0].comes(apart(before[0]))[:, :, None]
+            wrong = wrong + (nets[0].level((out.guesses - came) ** 2) * hears
                              * ~apart(before[3])[:, :, None]).mean((1, 2))
             logs = F.log_softmax(out.logits, 2)
             action = world._draw(logs.detach().flatten(0, 1).exp())
@@ -145,6 +154,7 @@ def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", pleaser=
             said.copy_(torch.cat([torch.stack(seen).mean(0), torch.stack([spread.mean((0, 2)), wrong / WINDOW])]))
             for old, new in zip((obs, reward, hours, fresh), sensed):
                 old.copy_(new)
+            now = nets[0].keep(now)
             for name, old in state.items():
                 old.copy_(now[name])
             for name, old in lived.items():
@@ -177,11 +187,11 @@ def train(kind, seeds=(0,), steps=20_000_000, lives=512, device="cuda", pleaser=
                 curve.append({"steps": (turn + 1) * lives * WINDOW, "drive": near[i],
                               "met": met[i] / max(tried[i], 1e-6), "free": loose[i], "wrong": missed[i],
                               "seconds": round(time.time() - started)})
-                if not quiet:
-                    print(kinds[i], seeds[i], json.dumps({k: round(v, 4) for k, v in curve[-1].items()}), flush=True)
+                if names:
+                    print(*names[i], json.dumps({k: round(v, 4) for k, v in curve[-1].items()}), flush=True)
     for i, net in enumerate(nets):
         net.load_state_dict({k: v[i].detach() for k, v in {**own, **given}.items()})
-    return list(zip(nets, curves))
+    return curves
 
 
 def load(path, device="cpu"):
