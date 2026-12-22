@@ -399,7 +399,7 @@ Like Claude Code's rewind, an app can take a chat back to just before a message 
 
 | Toolkit | Tools | Notes |
 |---|---|---|
-| `files` | `files_read(path, offset, limit)`, `files_search(pattern, path, glob)`, `files_find(glob)`, `files_edit(path, old, new, all)`, `files_write(path, content)` | Read gives numbered lines in windows: 500 lines by default, whole lines, with a footer "lines 1-500 of 1,834". Images come back as images. Search uses ripgrep if it is installed, otherwise Python, and returns `path:line: text` for every match; only the user's stop ends a search. A result over 30,000 characters goes to a file with both ends shown. Edit is an exact, unique string replace. It fails if the file was not read in this session or changed on disk since. Paths are confined to the app's roots; what the user attached in the session (`mentions.attachment`) can be read wherever it is. |
+| `files` | `files_read(path, offset, limit)`, `files_search(pattern, path, glob)`, `files_find(glob)`, `files_edit(path, old, new, all)`, `files_write(path, content)` | Read gives numbered lines in windows: 500 lines by default, whole lines, with a footer "lines 1-500 of 1,834". Images come back as images. Search uses ripgrep if it is installed, otherwise Python, and returns `path:line: text` for every match; only the user's stop ends a search. A result over 30,000 characters goes to a file with both ends shown. Edit is an exact, unique string replace. Overwriting a whole file fails if it was not read in this session or changed on disk since. Paths are confined to the app's roots; what the user attached in the session (`mentions.attachment`) can be read wherever it is. |
 | `shell` | `shell_run(command, cwd, timeout, background)`, `shell_output(job, since, wait)`, `shell_stop(job)` | One shell per OS, named in the description: PowerShell on Windows, bash elsewhere. Every session has a working folder; there is no hidden shell state. `background=true` returns a job id at once. A command still running after 30 s (`timeout` can only shorten that) is not stopped: it goes on as a job and the model gets control back, because it cannot know a download is slow and, offered longer waits, always took them (measured 2026-11-06: `timeout: 120` on every download). `shell_output(wait=...)` waits as long as asked for a job to end when the model needs the result, and says when a job has written nothing for 10 s or more, so the model can tell a slow job from a stuck one. MCP calls go the same way (section 8.3). |
 | `web` | `web_search(query, count)`, `web_fetch(url, offset)` | Search is today's Brave tool. Fetch turns HTML into text with the standard library, pages long text with `offset`, and saves the full text to a file. |
 | `browser` | `browser_open(url, new_tab)`, `browser_view(tab, find, part, picture, texts, boxes)`, `browser_act(steps, tab, picture)`, `browser_read(tab, offset)`, `browser_script(code, tab)`, `browser_log(kind, tab, find)`, `browser_secrets(fields, tab)`, `browser_review(lines, total, charges, shortfall, slot, address, unverified, tab)` | The user's own Chrome, through SentientMilk's extension: section 6.7. |
@@ -410,7 +410,7 @@ Like Claude Code's rewind, an app can take a chat back to just before a message 
 | `schedule` | `schedule_create(when, text, timezone, title)`, `schedule_list()`, `schedule_update(id, ...)`, `schedule_delete(id)` | Section 9.6. |
 | `mcp:<server>` | the server's tools | Section 8. |
 | `plugins` | `plugin_list`, `plugin_install(folder)`, `plugin_reload(name)` | Section 6.5: a model makes its own tools; installing always asks. |
-| `skills` | `skill_use(name, arguments)`, `skill_list()`, `skill_delete(name)` | Section 6.6. `skill_use` is a core tool. |
+| `skills` | `skill_use(name, arguments)`, `skill_list()`, `skill_delete(name)` | Section 6.6. |
 | `sessions` | `sessions_list(query)`, `sessions_read(session, part, offset)`, `sessions_search(query)`, `session_rename(session, title)`, `session_delete(session)` | The app's other conversations (not agents' or tasks'), named by id or exact title. `part="summary"` gives the session's mention card (`mentions.py`: compaction summary, last turns); `part="turns"` its plain turns, 40 a page. Deleting always asks and refuses the current or a busy session. |
 | `github` (plugin) | `github_search`, `github_repo`, `github_files`, `github_issues`, `github_issue`, `github_diff`, `github_runs`, `github_run`, `github_get`; asking first: `github_issue_create`, `github_comment`, `github_issue_update`, `github_pr_create`, `github_pr_review`, `github_pr_merge`, `github_api` | Section 6.5. |
 | app actions | declared by the app | Run in the app; the brain waits for the result. |
@@ -482,7 +482,7 @@ overwritten.
 
 Every enabled plugin's toolkits are offered to every app on top of the toolkits the app
 declares, and the usual three levels (brain, app, session) switch them off. They are not
-core, so they cost one line of YOUR TOOLS (7.3) until the model loads them. A
+sent with every request: they cost one line of YOUR TOOLS (7.3) until the model loads them (7.4). A
 plugin that fails to load (a bad manifest, an import error, a toolkit name already taken)
 is listed with its error; the brain and every other plugin go on. A plugin runs as the
 user, inside the brain, with the brain's rights: the panel says to install only plugins
@@ -685,7 +685,9 @@ point. `sight.py` is the same for MilkChan's computer use, where a lattice comes
 lines instead (`sight.ruled`: evenly spaced long lines crossed by another such family, outer
 lines broken by pieces drawn over them made up from the inner ones) and each slot holds a
 look: the same picture has one name (`#3`) on every slot and in every reply, a glyph is read
-as its text (glyphs in a row two heights apart read in one go; a reading kept only when the
+as its text (glyphs in a row two heights apart read in one go, a few of them repeated to make a
+row, since OCR reads no lone glyph and a digit just put in a puzzle comes alone; a row read as
+one word is split, a character to each; a reading kept only when the
 text drawn in a common font has the glyph's shape: OCR reads pawns as "2"; a glyph OCR gives
 nothing for is the one character within 0.12 of its shape, others 0.2 farther), and a small
 mark by a slot's edge (a coordinate) is a note, not what stands there.
@@ -846,28 +848,26 @@ stream, list a session's open panels with `GET /v1/artifacts` and answer with `P
   differs from the previous one at the previous user message, and the provider re-reads
   that whole turn, tool results included, without the cache. Storing the tail fixes that.
   The transcript still hides it.
-- Images: only the newest few are sent, at least 3 and fewer than 7: the newest step's as the
-  model sees them (`image_pixels`, 1.6 MP by default: 1600×1000 of a 2560×1600 screen; 768 px
-  until 0.9, where the default model read none of a screen's small text, see transport.py), the
-  others as 256×160 thumbnails, and older ones become the note "[Earlier screenshot omitted.]",
-  four at a time. The provider reads every image of a request again, cached or not: on
-  2026-11-07 MilkChan's RimWorld turn carried 42 thumbnails and each call took 47-83 s; the
-  same request took 47 s to its first token with them, 14 s without them, while a tiny request
-  answered in 2 s. A new image comes in a user message, and the provider re-reads from the
-  previous user message anyway (see below), so turning the image before it into a thumbnail
-  costs nothing; changing older ones does, which is why they go four at a time.
-  Before that, every older image was kept as a thumbnail, because the cache cost of dropping
-  them one by one was measured on 2026-11-06 (MilkChan's 49-step Gmail turn, 23 screenshots,
-  two replays per rule):
+- Pictures go as the model sees them (`image_pixels`, 1.6 MP by default: 1600×1000 of a
+  2560×1600 screen; 768 px until 0.9, where the default model read none of a screen's small
+  text, see transport.py) and stay as they went. Only the byte budget (`request_budget`) lets
+  some go: past it the older ones become a note, down to half of it at once, so the past
+  changes once in many steps. A picture costs about 970 prompt tokens at 1.6 MP
+  (`estimate_tokens` counts 1,000).
+  Until 0.58 only the newest step's stayed readable, three to six before it were 256×160
+  thumbnails and the rest a note: on 2026-11-07 a request with 42 thumbnails took the provider
+  47 s to its first token, 14 s without them. The price was that the model could not go back
+  to what it had seen: comparing two pictures took it 51 steps, looking at each part again and
+  again. Measured on 2026-12-22 (refuseless, `deepseek-v4.1-flash-1214`, a new page of small
+  text each step, 11 steps, twice each), asked for a number two pages back:
 
-  | rule | cache hit rate | uncached tokens |
-  |---|---|---|
-  | old: newest full, 3 thumbnails, the rest dropped | 87.8%, 85.8% | 98k, 114k |
-  | up to 6 full, then the older ones dropped until 2 remain | 88.8%, 81.9% | 102k, 164k |
-  | newest full, all older ones thumbnails (kept) | 93.9%, 93.9% | 58k, 58k |
+  | rule | right | seconds a step | uncached tokens |
+  |---|---|---|---|
+  | newest full, up to 6 thumbnails | 0 of 22 | 7.6 | 14.6k |
+  | all as they went | 22 of 22 | 8.5 | 13.8k |
 
-  An image costs about 250 prompt tokens at any size (`estimate_tokens` counts 300). Only
-  the byte budget, clearing and compaction change history.
+  Each picture from a tool comes with the call it is from, so that of several, and later on,
+  the model can tell which is which.
 - What the provider does that we cannot change (measured on refuseless,
   deepseek-v4.1-flash-fast, 2026-11-06):
   - Within a run, about 5-9% of the previous request misses at random: a call sometimes
@@ -970,35 +970,30 @@ toolset: a read-only agent was once told to save memories with a tool it did not
 
 Tool definitions come first in a request, so every tool costs context on every call, and
 changing them misses the whole prompt cache. Picking the right tool also gets worse past
-30-50 tools (Anthropic, tool search). So only **core** tools are sent; the rest are loaded
-into the conversation when needed:
+30-50 tools (Anthropic, tool search). The brain's own toolkits and the app's actions are few:
+all of them go with every request (about 9k tokens of MilkChan's 256k, cached). The user's
+plugins and MCP servers may bring hundreds, and most chats use none of them:
 
-- Requests carry the core tools and, when there are others, `tools_search` and `tools_load`.
-  This list is the same on every step of a profile.
-  - Core tools are flagged by their toolkit (`Tool.core`): `memory_save`, `todo_write`,
-    `files_read`, `files_search`, `shell_run`, `shell_output`, `web_search`, `web_fetch`, and
-    `task_progress` for workers.
-  - An app marks the actions it wants sent with `"core": true`.
+- Requests carry the brain's own tools, the app's actions and, when plugins or MCP servers
+  bring some, `tools_search` and `tools_load`.
 - YOUR TOOLS (7.3) lists the others after "load:", by toolkit, with the toolkit's
-  description and each tool's parameter names (`files_edit(path, old, new, all?)`). A toolkit
-  with more than 20 tools to load is listed by count only. With only the names, the model
-  often called a tool before loading it with arguments it guessed (`old_string`, in 2 of 4 eval
-  runs); with the parameters listed, 0 of 3.
-- `tools_load(names)` returns their descriptions and parameters. The model then calls them
-  **by name**, like the others: the schemas sit in the conversation, which only grows at
-  its end.
-  - Measured on 2026-11-07 (Refuseless, `deepseek-v4.1-flash-fast`): a call to a tool not
-    in `tools`, after its schema came in a tool result, was passed on in 5 of 5 tries with
-    the right arguments.
+  description and each tool's parameter names. A toolkit with more than 20 tools to load is
+  listed by count only.
+- `tools_load(names)` adds them to the request's `tools`, after those that are there, from the
+  next step on and for the rest of the session (`loaded_tools` in its state). The cache misses
+  once.
 - `tools_search(query)` ranks every tool of the run by the query's words: name first, then
   toolkit, then description and parameters. An empty query lists them all.
-- The brain accepts a call to any tool of the run, loaded or not. When the arguments are
-  wrong, the error shows the parameters. An unknown name gets the closest names and a
-  pointer to `tools_search`. So a schema forgotten after compaction costs one failed call,
-  and there is no "loaded" state to keep.
-- MilkChan, 2026-11-07: 26 tools (16.9k characters, about 4.2k tokens) went with every
-  request. Now 11 go (screenshot, the 8 core tools and the 2 meta-tools), and 19 more are
-  listed. In 99 turns, 12 tools were ever called.
+- The brain accepts a call to any tool of the run and loads it with that. When the arguments
+  are wrong, the error shows the parameters. An unknown name gets the closest names and a
+  pointer to `tools_search`.
+- **A tool that is only described is a trap.** Until 0.58 `tools_load` put the schema in the
+  conversation and left `tools` as it was; a few tools of each toolkit were "core" and the
+  others, `files_edit` and `files_write` among them, waited. On 2026-11-07 a model passed such
+  calls on in 5 of 5 tries. On 2026-12-22 `deepseek-v4.1-flash-1214` thought "I must output a
+  files_edit call now" and sent `files_read`, 52 times in a row: a moment like that replayed 8
+  times gave 0 right calls without the tool in the request and 7 with it. At least 5 of 40
+  eval runs were stuck so (one took 163 steps and 12 minutes; without it, 27 steps).
 
 ### 7.5 Measuring
 
@@ -1290,15 +1285,25 @@ calls `complete()` for one message at a time.
 
 ## 12. Evaluation
 
-`sentientmilk eval [--model ...] [tasks...]` runs tasks from `evals/*.json`. Each one gets
-a temporary home and a temporary workspace. It runs through the real HTTP API as a
-background task, then checks a verifiable outcome: a command exits 0, a file holds text, or
-the reply contains an answer. No LLM judge.
+`sentientmilk eval [--model ...] [tasks...]` runs the tasks in `eval_tasks/`: a JSON file, or
+a folder with `task.json`, its files and `check.py`. Each one gets a temporary home and a
+temporary workspace. It runs through the real HTTP API, then checks a verifiable outcome: a
+command exits 0, a file holds text, or the reply contains an answer. No LLM judge. `--runs`
+repeats each, `--jobs` runs several side by side, `--keep` leaves each run's home to read
+what the model did step by step. MilkChan's `scripts/eval_work.py` runs the same tasks with its
+real instructions; `eval_computer.py` and `eval_browser.py` do screens and web pages.
+
+Everything runs on a desktop of its own ("SentientMilkEvals"): asked what is on the screen, a
+model once took a picture of the user's real one with PowerShell (2026-12-22). There it finds
+nothing.
 
 For each task it records: pass or fail, steps, tool calls, tool errors, prompt tokens,
 cache hit rate, wall time and cost.
 
-The first set has about 15 tasks, with three kept back to catch overfitting:
+The set covers code (features, bugs, git, old encodings, slow suites, servers, JavaScript),
+data and logs, documents, pictures, the web, databases, large folders, long chats, agents,
+schedules and judgement (a missing file, a clean-up that must keep something), with three
+kept back to catch overfitting. The first ones were:
 
 - Fix a failing test in a small repository.
 - Answer a question that needs a search across a codebase.

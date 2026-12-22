@@ -1,0 +1,1 @@
+{"kind": "chat", "turns": ["orders.py prints the wrong total: the delivery price is added for every item, and it should be added once per order. Fix it please. Don't touch anything else in there, the old till reads this file too."]}

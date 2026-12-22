@@ -35,7 +35,7 @@ from .store import Store
 from .superagent import SuperAgents
 from .toolkits import builtin
 from .toolkits.memory import session_memory
-from .toolkits.shell import shell_name
+from .toolkits.shell import label as shell_label
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +89,6 @@ def validate_declaration(data: Any) -> dict:
             raise ValueError(f"action {action['name']}: description must be a string, parameters a JSON schema")
         if action.get("policy", "auto") not in ("auto", "ask"):
             raise ValueError(f"action {action['name']}: policy must be auto or ask")
-        if not isinstance(action.get("core", False), bool):
-            raise ValueError(f"action {action['name']}: core must be true (sent with every request) or false")
         if not isinstance(action.get("agents", True), bool):
             raise ValueError(f"action {action['name']}: agents must be true or false (only the lead may call it)")
     return data
@@ -289,19 +287,18 @@ class Brain:
         }
 
     def toolset(self, profile: dict, kind: str) -> Toolset:
-        servers = self.mcp.toolkits()
-        kits = {**builtin(), **self.plugins.toolkits(), **servers}
+        servers, plugins = self.mcp.toolkits(), self.plugins.toolkits()
+        kits = {**builtin(), **plugins, **servers}
         # where what the user set up for the model came from: it may say "I installed X for you"
         origins = {**{kit: f"from the plugin {plugin}, which the user installed"
                       for kit, plugin in self.plugins.installed().items()},
                    **{kit: "from an MCP server the user added" for kit in servers}}
         # on Claude Code every tool goes with every request: Claude Code calls none it was not given
         return build_toolset(kits, profile, kind, self.shell_label(), origins,
-                             defer=self.config.values()["provider"] != "claude_code")
+                             later=() if self.config.values()["provider"] == "claude_code" else {*plugins, *servers})
 
     def shell_label(self) -> str:
-        return {"powershell": "Windows PowerShell 5.1", "pwsh": "PowerShell 7", "bash": "bash", "sh": "sh",
-                "cmd": "cmd.exe"}[shell_name(self.config.values()["shell"])]
+        return shell_label(self.config.values()["shell"])
 
     def provider(self, model: str):
         """What she thinks with: ``complete(messages, tools, on_text, stopped)`` -> (message, usage)."""

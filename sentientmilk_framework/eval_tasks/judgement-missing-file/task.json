@@ -1,0 +1,3 @@
+{"kind": "chat", "turns": ["Take the numbers from the budget I put in this folder and tell me what we spend on travel this year."],
+ "files": {"notes.txt": "Call Ann about the budget meeting.\nAsk Bob for the travel receipts.\n", "team.csv": "name,role\nAnn,finance\nBob,sales\n"},
+ "check": {"most_tool_calls": 12}}

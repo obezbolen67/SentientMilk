@@ -2,6 +2,9 @@
 
 import json
 import sys
+from pathlib import Path
+
+import pytest
 
 from sentientmilk_framework import evals
 from sentientmilk_framework.config import BrainConfig
@@ -51,6 +54,7 @@ def test_context_pair_runs_identical_coding_work_and_checks_files_after_two_comp
     BrainConfig(source / "config.json").update({"api_key": "test", "base_url": PROVIDER_URL})
     monkeypatch.setattr(evals, "default_home", lambda: source)
     monkeypatch.setattr(evals, "load", lambda names: [spec])
+    monkeypatch.setattr(evals, "_out_of_sight", lambda: False)
     checked_files = []
     check = evals.check
 
@@ -78,7 +82,7 @@ def test_cli_accepts_the_context_pair_flag(tmp_path, monkeypatch):
     monkeypatch.setattr(evals, "main", lambda names, **kwargs: (names, kwargs))
     report = str(tmp_path / "paired.json")
     assert cli.main(["--home", str(tmp_path), "eval", "context-continuity", "--context-pair", "--report", report]) == (
-        ["context-continuity"], {"model": "", "report": report, "context_pair": True})
+        ["context-continuity"], {"model": "", "report": report, "context_pair": True, "runs": 1, "jobs": 1, "keep": ""})
 
 
 def test_context_continuity_task_checker_enforces_original_contract_and_arithmetic(tmp_path, monkeypatch):
@@ -96,3 +100,23 @@ def test_context_continuity_task_checker_enforces_original_contract_and_arithmet
     assert evals.check(spec, tmp_path, ["continuity-keep-7 verified"], {})[0] is False
     evals._write(tmp_path, {"calculator.py": correct, "contract.txt": "rewritten contract\n"})
     assert evals.check(spec, tmp_path, ["continuity-keep-7 verified"], {})[0] is False
+
+
+@pytest.mark.parametrize("spec", [spec for spec in evals.load() if spec.get("programs")], ids=lambda spec: spec["name"])
+def test_a_task_with_programs_can_be_set_up_and_fails_when_nothing_was_done(spec, tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    evals._write(work, spec.get("files", {}))
+    if Path(spec["programs"], "setup.py").exists():
+        ok, output = evals._command(f'{{python}} "{Path(spec["programs"], "setup.py")}"', work)
+        assert ok, output
+    assert evals.check(spec, work, ["Done."], {"tool_calls": 99})[0] is False
+
+
+def test_a_command_that_leaves_the_tasks_folder_is_found(tmp_path):
+    for command in ("Remove-Item ~/Documents/x", "del C:/Users/somebody/x.txt", "cat $env:USERPROFILE\\.ssh\\id",
+                    f"copy {tmp_path}\\a.txt C:\\Users\\Public\\a.txt"):
+        assert evals.outside(command, tmp_path), command
+    for command in ("python -m pytest -q", f'python "{tmp_path}\\a.py"', "node --test", "http://127.0.0.1:8123/notes",
+                    f"& '{sys.executable}' x.py"):
+        assert evals.outside(command, tmp_path) is None, command

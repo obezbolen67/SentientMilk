@@ -6,7 +6,7 @@ import time
 from . import ToolContext, tool
 
 
-@tool(core=True, policy="auto", only_in=("task", "agent"),
+@tool(policy="auto", only_in=("task", "agent"),
       args={"note": "What you did and what comes next, in a few lines."})
 def task_progress(ctx: ToolContext, note: str):
     """Record progress on your task. Your context may be summarized or reset during long work; the progress

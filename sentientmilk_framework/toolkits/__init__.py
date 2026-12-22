@@ -48,7 +48,6 @@ class Tool:
     only_in: Optional[tuple] = None  # run kinds the tool exists in
     toolkit: str = ""
     action: bool = False  # run by the app, not the brain
-    core: bool = False  # sent with every request; the others are listed and loaded on demand (tools_load)
     # when and how to use it, shown with its toolkit in YOUR TOOLS while the run has it: text, or a function
     # of the profile for what depends on the brain's state ("" for nothing)
     guide: Any = ""
@@ -176,7 +175,7 @@ def _schema(annotation: Any) -> dict:
 
 def tool(readonly: bool = False, policy: Optional[str] = None, rule_arg: Optional[str] = None,
          args: Optional[Dict[str, Any]] = None, only_in: Optional[tuple] = None, name: Optional[str] = None,
-         core: bool = False, guide: Any = "", seen: Optional[Callable] = None):
+         guide: Any = "", seen: Optional[Callable] = None):
     """Make a Tool from ``func(ctx, ...)``. ``args`` maps an argument to its description, or to a full
     JSON schema dict for arguments plain type hints cannot describe. ``guide``, ``seen``: see Tool."""
     def wrap(func: Callable) -> Tool:
@@ -194,7 +193,7 @@ def tool(readonly: bool = False, policy: Optional[str] = None, rule_arg: Optiona
         parameters = {"type": "object", "properties": properties, **({"required": required} if required else {})}
         return Tool(name=name or func.__name__, description=inspect.getdoc(func) or "", parameters=parameters,
                     func=func, readonly=readonly, policy=policy or ("auto" if readonly else "ask"),
-                    rule_arg=rule_arg, only_in=only_in, core=core, guide=guide, seen=seen)
+                    rule_arg=rule_arg, only_in=only_in, guide=guide, seen=seen)
     return wrap
 
 

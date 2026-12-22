@@ -1,0 +1,1 @@
+{"kind": "chat", "turns": ["In billing.py there should be no late fee while an invoice is 14 days late or less, and it should never be more than 50. How it is calculated otherwise stays. Change that, and make summary() show the fee on its own line, like the other lines."]}

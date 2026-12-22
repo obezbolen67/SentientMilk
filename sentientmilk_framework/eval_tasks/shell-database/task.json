@@ -1,0 +1,1 @@
+{"kind": "chat", "turns": ["shop.db is our SQLite database. Which three customers spent the most in 2025, and how much? Refunded orders don't count. Also write top.csv with name,total for everyone who bought something that year, the biggest first."]}

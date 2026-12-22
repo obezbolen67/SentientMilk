@@ -1,16 +1,15 @@
 """What is sent to the provider: the stored conversation, sized to fit the request budget.
 
-Only the newest few images are sent (at least KEPT_IMAGES, fewer than KEPT_IMAGES +
-IMAGE_BATCH): the newest step's as the model sees them best (config ``image_pixels``), the others as
-thumbnails; older ones become a note.
-The provider reads every image of every request again: 42 old thumbnails took it 35-45 s
-a call (2026-11-07), the same request without them 14 s. Its prompt cache reuses a request
-only as far as the next one repeats it, and a new image comes in a user message, after
-which the provider re-reads from the previous user message anyway: so the image before the
-new one may change at no cost, and older ones turn into notes IMAGE_BATCH at a time, not
-one at every step. The byte budget drops the older half of what is left, then sends the newest
-step's pictures at a lower quality, and only then smaller (an app's points in them would then be
-off: with the default budget it does not happen). The stored conversation itself is never changed.
+Every picture goes as the model sees it best (config ``image_pixels``), and stays as it went: what the model has
+looked at it can go back to, and the provider's prompt cache keeps hitting. Shrinking all but the newest step's
+to thumbnails (until 0.58) made it look again and again: to compare two pictures took it 51 steps. Measured
+2026-12-22 on deepseek-v4.1-flash-1214, one new 1600 x 1000 page of small text a step: asked for a number two pages
+back, 0 of 22 right as thumbnails and 22 of 22 as sent, about 1 s a step slower (8.5 s against 7.6 s) and no more
+tokens that were not cached (14k, 15k); with 24 pages (18 MiB) it still read the first.
+Only the byte budget lets pictures go: past it the older ones become notes, down to half of it at once, so what
+went before stays the same for many steps. The newest step's never go: they are sent at a lower quality, and only
+then smaller (an app's points in them would then be off: with the default budget it does not happen). The stored
+conversation itself is never changed.
 
 Picture size, measured 2026-11-11 against the default model (synthetic 2560 x 1600 screens of small
 text, scripts in that session's scratchpad): it counts 600-650 prompt tokens per megapixel up to about
@@ -32,9 +31,8 @@ logger = logging.getLogger(__name__)
 IMAGE_PIXELS = 1_600_000  # what the default model sees of a picture (config image_pixels; 0: as sent)
 SHARP = 90  # JPEG quality of a picture to read; from it on every colour sample is kept, so small text stays sharp
 LOW = 50  # the newest pictures' quality when the request is still too big without the others
-THUMBNAIL = (40_960, 42)  # (pixels, JPEG quality): 256 x 160 of a 16:10 screen
-KEPT_IMAGES, IMAGE_BATCH = 3, 4  # images sent: the newest, at least 3 and fewer than 3 + 4
-OMITTED_IMAGE = "[Earlier screenshot omitted.]"
+THUMBNAIL = (40_960, 42)  # (pixels, JPEG quality), 256 x 160 of a 16:10 screen: when nothing else fits
+OMITTED_IMAGE = "[This earlier picture is no longer here: look again if you need it.]"
 DISABLED_IMAGE = "[Image omitted: the model is set up without image support.]"
 # The default provider took a 13.7 MiB request (2026-11-11); 800 KiB had been a guess at a proxy's limit.
 DEFAULT_BUDGET = 8 * 1024 * 1024
@@ -104,10 +102,26 @@ def _replace_with_text(block: dict, text: str) -> None:
     block.update(type="text", text=text)
 
 
+def _gone(messages: List[dict], placed: List[tuple], max_bytes: int) -> int:
+    """How many of the oldest pictures no longer go. Found by going through the conversation as it grew, a message at
+    a time: what went with one request is then the same in the next ones, until the budget is passed again."""
+    sizes = [len(block["image_url"]["url"]) for _, block in placed]
+    gone, upto, size = 0, 0, 1
+    for index, message in enumerate(messages):
+        mine = [number for number, (at, _) in enumerate(placed) if at == index]
+        size += len(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1
+        upto = mine[0] if mine else upto  # the newest step's stay
+        if size > max_bytes:
+            while gone < upto and size > max_bytes // 2:
+                size -= sizes[gone] - len(OMITTED_IMAGE)
+                gone += 1
+    return gone
+
+
 def prepare_messages(messages: List[dict], max_bytes: int = DEFAULT_BUDGET, *, support_images: bool = True,
                      image_pixels: int = IMAGE_PIXELS) -> List[dict]:
-    """A copy of ``messages`` that fits ``max_bytes``; ``messages`` is not changed. The newest step's pictures go
-    at most ``image_pixels`` big (0: as they are)."""
+    """A copy of ``messages`` that fits ``max_bytes``; ``messages`` is not changed. Pictures go at most
+    ``image_pixels`` big (0: as they are)."""
     projected = copy.deepcopy(messages)
     placed = [
         (index, block)
@@ -115,31 +129,22 @@ def prepare_messages(messages: List[dict], max_bytes: int = DEFAULT_BUDGET, *, s
         for block in message["content"]
         if isinstance(block, dict) and block.get("type") == "image_url"
     ]
-    images = [block for _, block in placed]
-    kept = images if support_images else []
-    for block in images[:len(images) - len(kept)]:
-        _replace_with_text(block, DISABLED_IMAGE)
-    # the newest step's images are all readable: frames of a motion, or a before and after, are compared, and
-    # as thumbnails beside one readable image they could not be (2026-11-09: animations judged from stills)
-    newest = len([1 for index, _ in placed if index == placed[-1][0]]) if kept else 0
-    old = max(0, len(kept) - KEPT_IMAGES) // IMAGE_BATCH * IMAGE_BATCH  # moves only every IMAGE_BATCH images
-    old = min(old, len(kept) - newest)
-    for block in kept[:old]:
-        _replace_with_text(block, OMITTED_IMAGE)
-    kept = kept[old:]
-    for block in kept[:len(kept) - newest]:
-        block["image_url"]["url"] = encode_image(block["image_url"]["url"], *THUMBNAIL)
-    for block in kept[len(kept) - newest:]:
+    if not support_images:
+        for _, block in placed:
+            _replace_with_text(block, DISABLED_IMAGE)
+        placed = []
+    for _, block in placed:
         block["image_url"]["url"] = encode_image(block["image_url"]["url"], image_pixels)
 
     def body_size() -> int:
         return len(json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
-    while len(kept) > newest and body_size() > max_bytes:  # the older half at once, so the past changes rarely
-        dropped = max(1, (len(kept) - newest) // 2)
-        for block in kept[:dropped]:
+    kept = [block for _, block in placed]
+    if kept and body_size() > max_bytes:
+        gone = _gone(projected, placed, max_bytes)
+        for block in kept[:gone]:
             _replace_with_text(block, OMITTED_IMAGE)
-        kept = kept[dropped:]
+        kept = kept[gone:]
     # past the budget the newest go plainer at their size, then at half their sides, then as thumbnails,
     # oldest first, never away
     for step in ("plainer", "smaller", "thumbnail"):

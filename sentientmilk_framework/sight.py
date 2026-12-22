@@ -12,11 +12,12 @@ and pixels), so both name, place, act on and report things alike.
   merged neighbouring squares, "8" and "1" as "81").
 - **Places.** The slot a point is in, and whether it is on the border of two (a point on a border lands on
   either: she once moved the pawn beside the bishop she meant).
-- **Changes.** What changed in a grid, slot by slot (grid_changes); waiting for a part to change waits for a
-  change and then for it to settle (until_changed).
+- **Changes.** What an act changed in a view's lines (words_changed), and in a grid, slot by slot (grid_changes);
+  waiting for a part to change waits for a change and then for it to settle (until_changed).
 
 Boxes are (left, top, right, bottom) in the caller's pixels: a page's, or the screen's."""
 
+import difflib
 import re
 import time
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
@@ -31,7 +32,47 @@ SIDE = 12  # pixels: the least side of a slot
 LEAST = 2  # slots a laid out group has at least, each way
 EVEN = 0.12  # how far (a share of the spacing) a thing or a line may be from where an even spacing puts it
 BORDER = 3  # pixels from a slot's edge within which a point is on the border of two
+CHANGES = 0.6  # a reply shows the whole page or window when more of it than this changed
 SLOT = re.compile(r'\b(?:(e\d+)[\s.:]*)?r(\d+)\s*c(\d+)\b', re.I)
+
+
+# ============== Words ==============
+
+def remade(line: str) -> str:
+    """A view's line as it reads without its ids, its links' queries and long numbers (an ad's serial): the same for
+    a thing made anew."""
+    return re.sub(r"\be\d+\b|\d{8,}", "e", re.sub(r"\?[^\s\"]*", "", line))
+
+
+def words_changed(before: Optional[Sequence[str]], now: Sequence[str], what: str) -> Tuple[str, bool]:
+    """What an act changed in a view's lines, for its reply, and whether nothing did. All of the ``what`` (page,
+    window) when most of it changed or there is no ``before``. Things made anew the same but for their ids (an ad
+    drawn again) are one line, their new ids, while they keep their order."""
+    whole = f"The {what} now:\n" + ("\n".join(now) or f"(The {what} shows nothing.)")
+    if before is None:
+        return whole, False
+    changed, anew = [], []
+    for kind, a, b, c, d in difflib.SequenceMatcher(None, before, now, autojunk=False).get_opcodes():
+        if kind == "equal":
+            continue
+        gone, new, again = list(range(a, b)), [], {}  # again: a line made anew -> what it was
+        for at in range(c, d):
+            same = next((old for old in gone if remade(before[old]) == remade(now[at])), None)
+            if same is not None and before[same] != now[at]:
+                gone.remove(same)
+                again[at] = same
+            else:
+                new.append(at)
+        if list(again.values()) != sorted(again.values()):  # the same things in another order (a list sorted): news
+            gone, new, again = list(range(a, b)), list(range(c, d)), {}
+        anew += [name for at in again for name in re.findall(r"\be\d+\b", now[at])[:1]]
+        changed += ["- " + before[old] for old in gone] + ["+ " + now[at] for at in new]
+    made = [f"Made anew, the same but for their ids: {', '.join(anew)}."] if anew else []
+    if not changed:
+        return "\n".join([f"Nothing changed {'on' if what == 'page' else 'in'} the {what}."] + made), True
+    if len(changed) > CHANGES * max(len(now), 1):
+        return whole, False
+    return "\n".join(["Changed (+ new, - gone):"] + changed + made), False
 
 
 # ============== Layout ==============
@@ -497,12 +538,16 @@ def _read(shades: List[numpy.ndarray], reader: Optional[Reader]) -> List[str]:
     if reader is None or not shades:
         return [''] * len(shades)
     tall = max(shade.shape[0] for shade in shades)
-    readings = _sheet_reading(shades, reader, min(3.0, max(1.0, 32 / max(1, tall))))
+    times = -(-ROW // len(shades))  # a digit just put in comes alone, and no engine reads a lone glyph
+    copies = _sheet_reading(list(shades) * times, reader, min(3.0, max(1.0, 32 / max(1, tall))))
+    readings = [max(read, key=read.count) if (read := [text for text in copies[at::len(shades)] if text]) else ''
+                for at in range(len(shades))]
     return [text if text and _written(shade < 255, text) else _shaped(shade < 255)
             for shade, text in zip(shades, readings)]
 
 
 FONTS = ('arial.ttf', 'arialbd.ttf', 'segoeui.ttf', 'times.ttf', 'consola.ttf', 'verdana.ttf', 'DejaVuSans.ttf')
+ROW = 6  # glyphs a sheet to read has at least: fewer are laid out more than once
 WRITTEN = 0.33  # how far a glyph's shape may be from its reading drawn in a font, and be that text
 _fonts: List = []
 
@@ -592,6 +637,14 @@ def _sheet_reading(shades: List[numpy.ndarray], reader: Reader, zoom: float) -> 
     texts: List[List[Tuple[float, float, str]]] = [[] for _ in shades]
     for (left, top, right, bottom), text in found:
         x, y = (left + right) / 2, (top + bottom) / 2
+        under = [i for i, (x0, y0, x1, y1) in enumerate(places)
+                 if left <= (x0 + x1) / 2 <= right and y0 - tall / 2 <= y <= y1 + tall / 2]
+        characters = ''.join(text.split())
+        if len(under) > 1:  # several glyphs read as one word: a character each
+            if len(characters) == len(under):
+                for i, character in zip(under, characters):
+                    texts[i].append((top, left, character))
+            continue
         index = next((i for i, (x0, y0, x1, y1) in enumerate(places)
                       if x0 - gap / 2 <= x <= x1 + gap / 2 and y0 - tall / 2 <= y <= y1 + tall / 2), None)
         if index is not None and any(c.isalnum() for c in text):

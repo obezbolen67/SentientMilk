@@ -17,7 +17,6 @@ they are done. See docs/architecture.md, 6.7.
 
 import base64
 import contextlib
-import difflib
 import io
 import itertools
 import json
@@ -59,7 +58,6 @@ TAB_IDS = 10_000  # ids each tab of a conversation has before it could reach the
 STEPS = ("click", "fill", "type", "key", "hover", "scroll", "drag", "upload", "wait", "open", "back", "forward",
          "reload", "dialog", "auth", "save", "close", "show")
 SIGN_IN = {"auth.username": "username", "auth.password": "password"}  # browser_secrets' targets in a sign-in box
-CHANGES = 0.6  # a reply shows the whole page when more of it than this changed
 GLANCE = 4  # page pixels a pixel of a glance (the small grey picture an act compares) stands for, each way
 SHADE = 32  # grey levels a glance's pixel moves by to count as changed
 SPECK = 10  # changed pixels of a glance a change has at least: a caret's blink has fewer
@@ -262,12 +260,6 @@ def _box_key(box: dict) -> tuple:
 def _id(target) -> str:
     """An id as the page knows it: "e5" -> "5"."""
     return str(target or "").strip().lower().lstrip("e")
-
-
-def _remade(line: str) -> str:
-    """A view's line as it reads without its ids, its links' queries and long numbers (an ad's serial): the same for
-    a thing made anew."""
-    return re.sub(r"\be\d+\b|\d{8,}", "e", re.sub(r"\?[^\s\"]*", "", line))
 
 
 def _find(text: str, words: str) -> str:
@@ -1332,32 +1324,12 @@ class Browser:
 
     def _changes(self, tab: Tab, document: int, data: dict) -> tuple:
         """What an act changed in the page's words (the page as a whole when it is another page or most of it
-        changed), and whether none did. Things made anew the same but for their ids (an ad drawn again) are one
-        line: their new ids."""
+        changed), and whether none did."""
         lines = data["text"].splitlines()
         before = tab.seen
         tab.seen = (tab.document, lines)
-        if not before or before[0] != document or tab.document != document:
-            return "The page now:\n" + (data["text"] or "(The page shows nothing.)"), False
-        changed, anew = [], []
-        for kind, a, b, c, d in difflib.SequenceMatcher(None, before[1], lines, autojunk=False).get_opcodes():
-            if kind == "equal":
-                continue
-            gone, new = list(before[1][a:b]), []
-            for line in lines[c:d]:
-                same = next((old for old in gone if _remade(old) == _remade(line)), None)
-                if same is not None and same != line:
-                    gone.remove(same)
-                    anew += re.findall(r"\be\d+\b", line)[:1]
-                else:
-                    new.append(line)
-            changed += ["- " + line for line in gone] + ["+ " + line for line in new]
-        made = f"Made anew, the same but for their ids: {', '.join(anew)}." if anew else ""
-        if not changed:
-            return "\n".join(["Nothing changed on the page."] + ([made] if made else [])), True
-        if len(changed) > CHANGES * max(len(lines), 1):
-            return "The page now:\n" + data["text"], False
-        return "\n".join(["Changed (+ new, - gone):"] + changed + ([made] if made else [])), False
+        same = before and before[0] == document and tab.document == document
+        return sight.words_changed(before[1] if same else None, lines, "page")
 
     # ============== The tools ==============
 

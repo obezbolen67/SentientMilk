@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 import requests
 
 from . import ToolContext, ToolError, Toolkit, tool
+from .files import text_of
 
 BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 PAGE_CHARS = 20_000
@@ -15,7 +16,7 @@ _BLOCKS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "se
            "footer", "pre", "blockquote", "table", "ul", "ol", "dd", "dt", "hr"}
 
 
-@tool(core=True, readonly=True, args={"query": "What to search for, as you would type it into a search engine.",
+@tool(readonly=True, args={"query": "What to search for, as you would type it into a search engine.",
                            "count": "Number of results, 1-20 (default 8).",
                            "freshness": "Optional: pd (past day), pw (week), pm (month) or py (year)."})
 def web_search(ctx: ToolContext, query: str, count: int = 8, freshness: str = ""):
@@ -86,7 +87,7 @@ def page_text(html: str):
     return parser.title.strip(), parser.text()
 
 
-@tool(core=True, readonly=True, rule_arg="url", args={"url": "Full http(s) URL.",
+@tool(readonly=True, rule_arg="url", args={"url": "Full http(s) URL.",
                                            "offset": "Character to start from, to read further into a long page."})
 def web_fetch(ctx: ToolContext, url: str, offset: int = 0):
     """Read a web page as plain text (HTML is converted; text and JSON come as they are). Long pages come in
@@ -103,11 +104,12 @@ def web_fetch(ctx: ToolContext, url: str, offset: int = 0):
         raise ToolError(f"Could not fetch {url}: {exc}")
     if response.status_code >= 400:
         raise ToolError(f"{url} answered {response.status_code}.")
-    encoding = response.encoding or "utf-8"
+    # requests takes Latin-1 for text that names no charset, though the page itself may (<meta charset>)
+    said = body.decode(response.encoding, errors="replace") if "charset" in kind and response.encoding else text_of(body)
     if "html" in kind or (not kind and body.lstrip()[:1] == b"<"):
-        title, text = page_text(body.decode(encoding, errors="replace"))
+        title, text = page_text(said)
     elif kind.startswith("text/") or "json" in kind or "xml" in kind or not kind:
-        title, text = "", body.decode(encoding, errors="replace")
+        title, text = "", said
     else:
         raise ToolError(f"{url} is {kind or 'binary'}, not a page that can be read as text.")
     start = max(0, int(offset or 0))

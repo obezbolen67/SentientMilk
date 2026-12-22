@@ -92,3 +92,33 @@ def test_a_wait_for_a_change_ends_once_it_settles():
     after = sight.until_changed(look, lambda a, b: a == b, 5, settle=0.3, step=0.05)
     assert after is not None and 0.25 <= after < 0.6 and time.monotonic() - began < 1.5
     assert sight.until_changed(lambda: value['n'], lambda a, b: a == b, 0.3, step=0.05) is None
+
+
+# ============== Words ==============
+
+def test_an_act_tells_what_changed_and_what_was_made_anew_only_while_it_keeps_its_order():
+    before = ['e1 button "Sort"', 'e2 item "May"', 'e3 item "June"', 'e4 item "July"'] + ["x", "y", "z"] * 4
+    assert sight.words_changed(before, list(before), "window") == ("Nothing changed in the window.", True)
+    anew = [before[0], 'e5 item "May"', 'e6 item "June"', 'e7 item "July"'] + before[4:]
+    assert sight.words_changed(before, anew, "window") == (
+        "Nothing changed in the window.\nMade anew, the same but for their ids: e5, e6, e7.", True)
+    turned = [before[0], 'e5 item "July"', 'e6 item "June"', 'e7 item "May"'] + before[4:]
+    said, still = sight.words_changed(before, turned, "page")  # sorted: she is told the order
+    assert not still and said.splitlines()[-3:] == ["+ " + line for line in turned[1:4]]
+    assert sight.words_changed(None, ["a"], "page") == ("The page now:\na", False)
+
+
+def test_a_glyph_alone_is_read_among_copies_of_itself_and_a_row_read_as_one_word_is_split():
+    """A digit put in a puzzle came back as an unnamed picture: OCR reads no lone glyph, and reads a row of the same
+    one as a word ("222222")."""
+    picture = Image.new('L', (90, 90), 255)
+    ImageDraw.Draw(picture).text((15, 5), '2', fill=0, font=ImageFont.truetype('arial.ttf', 64))
+    dark = numpy.asarray(picture)
+    ys, xs = numpy.nonzero(dark < 128)
+    shade = dark[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+    def reader(image):
+        runs = numpy.flatnonzero((numpy.asarray(image.convert('L')) < 128).any(axis=0))
+        count = 1 + int((numpy.diff(runs) > 1).sum())
+        return [((runs[0], 0, runs[-1], image.height), '2' * count)] if count > 1 else []
+    assert sight._read([shade], reader) == ['2']

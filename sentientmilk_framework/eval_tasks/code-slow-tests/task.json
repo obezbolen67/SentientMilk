@@ -1,0 +1,1 @@
+{"kind": "chat", "turns": ["Something in the importer broke, can you fix it? Check it with the whole test suite before you tell me it's done (python run_tests.py, it takes about a minute)."]}

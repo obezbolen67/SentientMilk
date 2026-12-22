@@ -1,0 +1,2 @@
+{"kind": "chat", "turns": ["I still have a machine on Python 3.8. What's the last version of Django I can run on it, and until when did that version get security fixes? Check it, don't guess, and give me the page you have it from."],
+ "check": {"reply_contains": ["4.2", "2026", "http"]}}

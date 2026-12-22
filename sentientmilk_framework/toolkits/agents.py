@@ -88,7 +88,7 @@ def agent_stop(ctx: ToolContext, agent: str):
     return f"Stopped agent {found['name']} (#{found['id']}); it is gone."
 
 
-@tool(core=True, readonly=True, only_in=("agent",), args={"question": "What you need to know, with the options "
+@tool(readonly=True, only_in=("agent",), args={"question": "What you need to know, with the options "
                                                                       "you see."})
 def ask_lead(ctx: ToolContext, question: str):
     """Ask the you that started you (the lead) and wait for its answer: when the task is unclear or you need

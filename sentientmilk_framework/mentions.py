@@ -16,7 +16,7 @@ from typing import List, Optional
 
 from . import transport
 from .toolkits import ToolError
-from .toolkits.files import IMAGES, closed
+from .toolkits.files import IMAGES, binary, closed, text_of
 
 KINDS = ("session", "agent", "plugin", "file")
 PICTURE_BYTES = 20 * 1024 * 1024  # an attached picture bigger than this goes as its path only
@@ -188,10 +188,10 @@ def _file_card(brain, app: str, session: str, ref: str, kits: set) -> str:
     lines = [f"[Mentioned file {path} · {size(info.st_size)} · modified {stamp(info.st_mtime)}]"]
     with open(path, "rb") as source:
         start = source.read(FILE_CHARS * 4)
-    if b"\0" in start[:8192]:
+    if binary(start):
         lines.append("It is binary: not shown.")
     else:
-        text = start.decode("utf-8", errors="replace").replace("\r\n", "\n").rstrip("\n")
+        text = text_of(start, cut=info.st_size > len(start)).replace("\r\n", "\n").rstrip("\n")
         body = "\n".join(text.split("\n")[:FILE_LINES])[:FILE_CHARS]
         lines.append(body)
         if body != text or info.st_size > len(start):

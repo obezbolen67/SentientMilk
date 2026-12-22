@@ -16,7 +16,7 @@ def _skill(ctx: ToolContext, name: str):
     return skill
 
 
-@tool(readonly=True, core=True, rule_arg="name",
+@tool(readonly=True, rule_arg="name",
       args={"name": "The skill's name, as SKILLS lists it.",
             "arguments": "What this task is about, for the skill (optional)."})
 def skill_use(ctx: ToolContext, name: str, arguments: str = ""):

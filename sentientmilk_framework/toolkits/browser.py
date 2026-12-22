@@ -79,7 +79,7 @@ def _seen(brain, run, arguments):
     return brain.browser.seen(run, arguments)
 
 
-@tool(core=True, policy="auto", rule_arg="site", seen=_seen, guide=GUIDE, args={
+@tool(policy="auto", rule_arg="site", seen=_seen, guide=GUIDE, args={
     "url": "The address to open (https://...).",
     "new_tab": "Open it in a new tab of yours (keeping the page you are on); otherwise in the tab you are in."})
 def browser_open(ctx: ToolContext, url: str, new_tab: bool = False):
@@ -106,7 +106,7 @@ def browser_view(ctx: ToolContext, tab: str = "", find: str = "", part: str = ""
     return ToolResult(cap(ctx, result.text, "page"), result.images)
 
 
-@tool(core=True, policy="ask", rule_arg="site", seen=_seen, args={
+@tool(policy="ask", rule_arg="site", seen=_seen, args={
     "steps": {"type": "array", "items": STEP, "description":
               "The steps in order, e.g. [{\"action\": \"fill\", \"target\": \"e3\", \"text\": \"milk\"}, "
               "{\"action\": \"click\", \"target\": \"e4\"}]. They stop at the first that fails, at a dialog of the "
@@ -213,7 +213,9 @@ def browser_review(ctx: ToolContext, lines: list, total: str, charges: Optional[
     page's parts, the brain reads each from the page with a picture of it, and your why beside each choice. Waits
     for their yes or no; a yes is for exactly what they saw (an order that changes asks again). After a yes you may
     press its pay (place order, zapłać...) in this turn, while the page still shows that order; without one your
-    browser refuses to."""
+    browser refuses to. If the page with the pay button does not say what is ordered or the total, they cannot
+    approve it here: get the order ready, show them the tab (browser_act, the step show) and leave the last press to
+    them."""
     order = {"lines": lines, "charges": charges or [], "total": total, "shortfall": shortfall, "slot": slot,
              "address": address, "unverified": unverified}
     return ctx.brain.browser.review(ctx, order, tab)

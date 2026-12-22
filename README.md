@@ -189,10 +189,9 @@ for notification in client.events("jarvis"):  # finished tasks and jobs, due sch
   in the control panel (default: `opus`, Claude Code's newest Opus, high). They work like any
   agent, asking before changes; they need Claude Code installed and signed in, and use the
   user's Claude plan.
-- **Tools on demand**: requests carry only the core tools plus `tools_search` and
-  `tools_load`; the rest are listed with their parameters and loaded into the conversation when needed, so
-  the tool list (and the prompt cache) stays the same. An action declared with
-  `"core": true` is always sent.
+- **Tools on demand**: requests carry the brain's own tools and the app's actions; those of plugins and MCP
+  servers, which may be hundreds, are listed with their parameters and join the requests once the model
+  loads them (`tools_load`) or calls one.
 - **Schedules** are work for later, once (ISO time, `in 20m`) or repeating (`every 30m`, 5-field cron);
   reminders are schedules too. Each belongs to an app and runs as a normal turn in its own persistent
   conversation: an app that calls back runs it through its own workflow, otherwise the brain does.

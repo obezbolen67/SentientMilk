@@ -45,7 +45,11 @@ RULES = """## HOW YOU WORK
 - Use your tools on your own whenever they help; do not ask for permission first. When a tool needs the
   user's approval, they are asked for you.
 - Look before you act: search and read before you change anything.
+- Calls that do not need each other's results go together in one step (files to read, places to look, checks):
+  the user waits for every step.
 - Verify after you act: run it, test it, read the result. Say what you verified and what you did not.
+- When two things you saw do not agree (a time, a number, what a tool said and what is there), find out why
+  before you rely on either: one of them, or how you read it, is wrong.
 - Keep going until the request is done or you are truly blocked; then say exactly what blocks you.
 - When a tool fails, read the error and fix the call; do not repeat a call that failed the same way.
 - What this app adds to the user's messages in square brackets (the time, events, finished work, reminders)
@@ -62,9 +66,8 @@ for it on the screen or in files. What its tools show is the whole truth about i
 there is nothing to find elsewhere, not on the screen and not in files or folders (SentientMilk's own
 included). When the user speaks of something they do not show, find what they mean among what you can do
 here (often something you make yourself) and do it; if nothing fits, say what you see and ask."""
-LOADING = """Tools after "load:" are not sent with each request: load them with tools_load (it shows how to
-call them), then call them by name like the others. ? marks an optional parameter. tools_search finds tools
-by what they do."""
+LOADING = """Tools after "load:" are yours once you add them with tools_load; then call them like the others.
+? marks an optional parameter. tools_search finds tools by what they do."""
 CHANGED = "Your tools changed since this app last used them (YOUR TOOLS has them as they are now):"
 
 COMPACT_PROMPT = """You summarize the earlier part of a conversation between the user and you, so you can
@@ -320,7 +323,7 @@ def _held_content(event: dict):
 
 
 def estimate_tokens(messages: List[dict], system: str = "", tools=()) -> int:
-    """About 4 characters a token, 300 per image (measured: about 250 at any size): good enough for
+    """About 4 characters a token, 1,000 per image (measured 2026-12-22: 970 at 1.6 MP): good enough for
     thresholds, no tokenizer needed."""
     chars, images = len(system) + (len(json.dumps(list(tools), ensure_ascii=False)) if tools else 0), 0
     for message in messages:
@@ -335,7 +338,7 @@ def estimate_tokens(messages: List[dict], system: str = "", tools=()) -> int:
             chars += len(content or "")
         chars += len(json.dumps(message.get("tool_calls", ""), ensure_ascii=False)) if message.get("tool_calls") else 0
         chars += len(message.get("reasoning_content") or "")
-    return chars // 4 + images * 300
+    return chars // 4 + images * 1000
 
 
 # ============== Shrinking ==============
@@ -362,7 +365,7 @@ def _cleared(event: dict) -> str:
 def _size(event: dict) -> int:
     if event["type"] == "input":
         content = event["content"]
-        return len(content) if isinstance(content, str) else sum(len(b.get("text", "")) + 1200 * (b["type"] == "image_url")
+        return len(content) if isinstance(content, str) else sum(len(b.get("text", "")) + 4000 * (b["type"] == "image_url")
                                                                   for b in content)
     if event["type"] == "assistant":
         return len(json.dumps(event["message"], ensure_ascii=False))
@@ -427,12 +430,15 @@ def recent_files(events: List[dict], limit: int = 5) -> List[str]:
 
 
 def file_excerpt(path: Path, lines: int = 150, chars: int = 6000) -> Optional[str]:
+    from .toolkits.files import text_of
+
     try:
-        with open(path, encoding="utf-8", errors="replace") as source:
-            text = "".join(next(source, "") for _ in range(lines))
+        with open(path, "rb") as source:
+            raw = source.read(chars * 4)
+            text = text_of(raw, cut=bool(source.read(1)))
     except OSError:
         return None
-    return text[:chars]
+    return "".join(text.replace("\r\n", "\n").splitlines(True)[:lines])[:chars]
 
 
 def handoff(run_dir: Path, todo: list, cwd: Optional[str]) -> str:

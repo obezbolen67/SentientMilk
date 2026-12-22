@@ -36,7 +36,7 @@ def _workspace(folder):
 def build(brain, run: dict, profile: dict, upto: int, summary: str) -> dict:
     """Rebuild facts from original events, never from a summary of an earlier summary."""
     events = brain.store.events(run['app'], run['session'])
-    requests, commands, failures, files, loaded, skills, milestones = [], [], [], {}, [], [], []
+    requests, commands, failures, files, skills, milestones = [], [], [], {}, [], []
     folder = profile.get('cwd')
     for event in events:
         kind, event_id = event['type'], event['id']
@@ -45,8 +45,6 @@ def build(brain, run: dict, profile: dict, upto: int, summary: str) -> dict:
             skills += event.get('skills') or []
         elif kind == 'tool':
             name, args = event['name'], event.get('arguments') or {}
-            if name == 'tools_load' and event.get('status') == 'ok':
-                loaded += args.get('names') or []
             if name == 'skill_use' and event.get('status') == 'ok':
                 skills += [args['name']] if args.get('name') else []
             if name.startswith('files_') and args.get('path'):
@@ -82,7 +80,7 @@ def build(brain, run: dict, profile: dict, upto: int, summary: str) -> dict:
                 run['app'], run['session'])['state'].get('todo', []),
             'workspace': _workspace(folder), 'files': list(files.values()),
             'commands': commands, 'failures': failures, 'progress': progress, 'milestones': milestones,
-            'reload_tools': list(dict.fromkeys(loaded)), 'reload_skills': list(dict.fromkeys(skills))}
+            'reload_skills': list(dict.fromkeys(skills))}
 
 
 def save(brain, run: dict, record: dict) -> int:
@@ -99,7 +97,7 @@ def render(record: dict, event: int, budget: int) -> str:
              'workspace': record['workspace'], 'files': record['files'][-10:],
              'observed_commands': record['commands'][-5:], 'failures': record['failures'][-5:],
              'milestones': record['milestones'][-1:],
-             'reload_tools': record['reload_tools'], 'reload_skills': record['reload_skills']}
+             'reload_skills': record['reload_skills']}
     visible = {}
     omitted = False
     for key, value in facts.items():

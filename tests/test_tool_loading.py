@@ -1,10 +1,8 @@
-"""Tools on demand: requests carry the core tools and two meta-tools; the rest are listed in the system prompt,
-loaded into the conversation with tools_load and called by name."""
+"""Tools on demand: requests carry the brain's own tools and the app's; those of plugins and MCP servers are
+listed in the system prompt and join the requests once they are loaded (tools_load) or called."""
 
-import pytest
 from conftest import turn
 
-from sentientmilk_framework import BrainError
 from sentientmilk_framework.testing import tool_call
 from sentientmilk_framework.toolkits import Tool, Toolkit
 
@@ -21,34 +19,58 @@ def system(payload):
     return payload["messages"][0]["content"]
 
 
-def test_requests_carry_the_core_tools_and_list_the_rest(brain):
+def big_server(monkeypatch, brain, count=3):
+    """An MCP server with this many tools (t0, t1...), in an app named big; the calls it got."""
+    calls = []
+    many = [Tool(name=f"mcp__big__t{i}", description=f"Tool number {i} of the big server.", toolkit="mcp:big",
+                 parameters={"type": "object", "properties": {"x": {"type": "integer"}}},
+                 func=lambda ctx, x=0, i=i: calls.append((i, x)) or f"t{i} got {x}", policy="auto")
+            for i in range(count)]
+    monkeypatch.setattr(brain.brain.mcp, "toolkits", lambda: {"mcp:big": Toolkit("mcp:big", "A big server.", many)})
+    monkeypatch.setattr(brain.brain.mcp, "servers", lambda: ["big"])
+    brain.client.declare_app("big", toolkits=["memory", "mcp:*"])
+    return calls
+
+
+def test_requests_carry_its_own_tools_and_list_a_plugins(brain):
     brain.provider.replies += [tool_call("files_find", {"pattern": "*.txt"}, "f"), "none", "hi"]
     turn(brain, "cli", "find text files")
     turn(brain, "cli", "and now?")
     first, *others = brain.provider.sent
-    assert set(sent_names(first)) == {"memory_save", "todo_write", "files_read", "files_search", "shell_run",
-                                      "shell_output", "web_search", "web_fetch", "tools_search", "tools_load",
-                                      'history_read', 'history_search', 'context_compact'}
+    assert {"memory_save", "memory_forget", "files_read", "files_edit", "files_write", "shell_stop", "agent_start",
+            "schedule_create", "tools_search", "tools_load"} <= set(sent_names(first))
+    assert not any(name.startswith("github_") for name in sent_names(first))
     assert all(other["tools"] == first["tools"] for other in others)  # one tool list: the cache keeps hitting
     listed = system(first).split("## YOUR TOOLS", 1)[1]
-    assert 'schedule_create(when, text, timezone?, title?)' in listed
-    assert 'schedule_update(id, when?, text?, timezone?, title?, enabled?)' in listed
-    assert "files_edit(path, old, new, all?)" in listed  # called right before it is loaded
     # one map of all it can do: the tools sent by name, the others to load with their parameters
-    assert "- files (Read, search and change files in the folders opened to you.): files_read, files_search; " \
-        "load: files_find(pattern, path?)" in listed
-    assert "agent_start(name, task, super_agent?)" in listed
+    assert "- files (Read, search and change files in the folders opened to you.): files_read, files_search, " \
+        "files_find, files_edit, files_write\n" in listed
+    assert "load: github_search(" in listed
 
 
-def test_a_listed_tool_is_loaded_then_called_by_name(brain):
-    (brain.work / "notes.txt").write_text("x", encoding="utf-8")
-    brain.provider.replies += [tool_call("tools_load", {"names": ["files_find"]}, "l"),
-                               tool_call("files_find", {"pattern": "*.txt"}, "f"), "found notes.txt"]
-    assert turn(brain, "cli", "which text files are there?")["reply"] == "found notes.txt"
-    loaded = tool_results(brain.provider.sent[1])["l"]
-    assert '"name":"files_find"' in loaded.replace(" ", "") and '"pattern"' in loaded and "by name" in loaded
-    assert "notes.txt" in tool_results(brain.provider.sent[2])["f"]
-    assert brain.provider.sent[2]["tools"] == brain.provider.sent[0]["tools"]
+def test_a_loaded_tool_goes_with_every_request_of_the_chat(brain, monkeypatch):
+    """Told how to call it but not given it, the model could not: files_read came out each time it meant to edit."""
+    calls = big_server(monkeypatch, brain)
+    brain.provider.replies += [tool_call("tools_load", {"names": ["mcp__big__t1", "nope"]}, "l"),
+                               tool_call("mcp__big__t1", {"x": 2}, "c"), "done", "again", "elsewhere"]
+    turn(brain, "big", "use t1")
+    turn(brain, "big", "and now?")
+    turn(brain, "big", "hello", session="other")
+    first, *rest, other = brain.provider.sent
+    assert "Not found: nope" in tool_results(rest[0])["l"] and calls == [(1, 2)]
+    assert "mcp__big__t1" not in sent_names(first)
+    for payload in rest:  # after those that went already, so what changes comes last
+        assert payload["tools"][:-1] == first["tools"] and sent_names(payload)[-1] == "mcp__big__t1"
+        listed = system(payload).split("## YOUR TOOLS", 1)[1]
+        assert "mcp__big__t1;" in listed and "  - mcp__big__t2(x?)" in listed and "  - mcp__big__t1(" not in listed
+    assert sent_names(other) == sent_names(first)
+
+
+def test_a_tool_called_before_it_was_loaded_is_there_from_then_on(brain, monkeypatch):
+    calls = big_server(monkeypatch, brain)
+    brain.provider.replies += [tool_call("mcp__big__t2", {"x": 1}, "c"), "done"]
+    turn(brain, "big", "use t2")
+    assert calls == [(2, 1)] and "mcp__big__t2" in sent_names(brain.provider.sent[1])
 
 
 def test_wrong_arguments_and_unknown_names_say_how_to_call(brain):
@@ -75,25 +97,20 @@ def test_wrong_arguments_and_unknown_names_say_how_to_call(brain):
 def test_tools_search_ranks_by_what_tools_do(brain):
     brain.provider.replies += [tool_call("tools_search", {"query": "reminders"}, "s"),
                                tool_call("tools_search", {"query": "I want to be reminded of a thing"}, "q"),
+                               tool_call("tools_search", {"query": "github issue"}, "g"),
                                tool_call("tools_search", {"query": ""}, "all"), "ok"]
     turn(brain, "cli", "search")
     results = tool_results(brain.provider.sent[-1])
     first = results["s"].splitlines()[0]
-    assert first.startswith("schedule_") and "load it" in first
+    assert first.startswith("schedule_") and "ready" in first
+    assert "load it" in results["g"].splitlines()[0]
     assert results["q"].splitlines()[0].startswith("schedule_")  # short words ("I", "a", "of") match nothing
     catalog = results["all"]
     assert "files_read" in catalog and "ready" in catalog and "schedule_delete" in catalog
 
 
 def test_many_mcp_tools_are_listed_by_toolkit_and_found_by_search(brain, monkeypatch):
-    calls = []
-    many = [Tool(name=f"mcp__big__t{i}", description=f"Tool number {i} of the big server.", toolkit="mcp:big",
-                 parameters={"type": "object", "properties": {"x": {"type": "integer"}}},
-                 func=lambda ctx, x=0, i=i: calls.append((i, x)) or f"t{i} got {x}", policy="auto")
-            for i in range(80)]
-    monkeypatch.setattr(brain.brain.mcp, "toolkits", lambda: {"mcp:big": Toolkit("mcp:big", "A big server.", many)})
-    monkeypatch.setattr(brain.brain.mcp, "servers", lambda: ["big"])
-    brain.client.declare_app("big", toolkits=["memory", "mcp:*"])
+    calls = big_server(monkeypatch, brain, 80)
     brain.provider.replies += [tool_call("tools_search", {"query": "number 7", "limit": 3}, "s"),
                                tool_call("mcp__big__t7", {"x": 3}, "c"), "done"]
     turn(brain, "big", "use t7")
@@ -124,20 +141,6 @@ def test_an_mcp_servers_tools_are_listed_with_what_each_is_for(brain, monkeypatc
     assert "  - mcp__studio__list_skills(studio_id): Lists every available skill with its source.\n" in listed
     assert "  - mcp__studio__character_navigation(x?): Navigate the character to the given position, or " \
            "instance.\n" in listed
-
-
-def test_an_app_marks_the_actions_it_wants_sent(brain):
-    brain.client.declare_app("acts", toolkits=["web"], actions=[
-        {"name": "look", "description": "Look at the screen.", "core": True},
-        {"name": "act", "description": "Use the mouse."}])
-    brain.provider.replies += ["hi"]
-    turn(brain, "acts", "hello")
-    names = sent_names(brain.provider.sent[0])
-    assert "look" in names and "act" not in names and "tools_load" in names
-    assert "- this app's own: look; load: act()" in system(brain.provider.sent[0])
-    with pytest.raises(BrainError) as caught:
-        brain.client.declare_app("acts", actions=[{"name": "look", "core": "yes"}])
-    assert caught.value.type == "bad_request"
 
 
 def test_with_nothing_to_load_there_are_no_meta_tools(brain):
@@ -176,7 +179,7 @@ def test_calls_run_in_the_order_the_model_wrote_them(brain):
 def test_an_app_action_waits_for_the_calls_before_it(brain):
     """The app runs an action as soon as it is asked: asking it while an earlier call still waited for
     approval ran it first."""
-    brain.client.declare_app("acts", toolkits=["files"], actions=[{"name": "act", "description": "Use it.", "core": True}])
+    brain.client.declare_app("acts", toolkits=["files"], actions=[{"name": "act", "description": "Use it."}])
     brain.client.update_session("acts", "main", cwd=str(brain.work), roots=[str(brain.work)])
     message = {"role": "assistant", "content": "", "tool_calls": [
         {"id": "w", "type": "function", "function": {"name": "files_write", "arguments": '{"path": "c.txt", "content": "x"}'}},

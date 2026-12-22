@@ -30,7 +30,7 @@ def is_session_call(event: dict) -> bool:
     return event.get("name") in ("memory_save", "memory_forget")
 
 
-@tool(core=True, policy="auto", guide=GUIDE, only_in=("turn",), args={
+@tool(policy="auto", guide=GUIDE, only_in=("turn",), args={
     "key": "A short name for it, such as reply_language, no_push or staging_server.",
     "value": "The instruction or the fact as it stands now, in a sentence or two."})
 def memory_save(ctx: ToolContext, key: str, value: str):

@@ -36,8 +36,9 @@ APP_TOOLS = "this app's own"  # how YOUR TOOLS names the app's actions
 LEAD_ONLY = "The lead's, not yours: {tools}. Ask the lead (ask_lead) when your part needs one."
 META_TOOLS = ("tools_search", "tools_load")
 VERIFY_ROUNDS = 2
-EMPTY_REPLY = ("Your reply was empty, so the user saw nothing. Answer them now: what you did, what you found, "
-               "and what still runs.")
+EMPTY_REPLY = ("Your last message was empty: no tool call and no words, so nothing happened and nobody saw anything. "
+               "If you meant to call a tool, call it. If you are done, say what you did, what you found and what "
+               "still runs.")
 LAST_STEP = ("This is your last step (the step budget): call no tools. Answer now with what you did, what you found "
              "and what is left to do.")
 INTERRUPTED_CALL = ("The brain stopped while this call was running. It may or may not have finished: check its "
@@ -55,10 +56,12 @@ The author's report:
 
 
 class Toolset:
-    """Every tool a run may call (``by_name``). Requests carry ``tools`` (the core ones and, when there are
-    more, tools_search and tools_load), the same on every step so the provider's prompt cache keeps hitting;
-    the others (``deferred``) are listed in the system prompt, loaded into the conversation with tools_load
-    and called by name (the provider passes such calls on: 5/5 on 2026-11-07). ``kits``: each toolkit's
+    """Every tool a run may call (``by_name``). Requests carry ``tools``, the same on every step so the provider's
+    prompt cache keeps hitting: the brain's own and the app's. Those of plugins and MCP servers, which may be
+    hundreds (``deferred``), are listed in the system prompt and join the requests once the model
+    loads them (tools_load) or calls one, for the rest of the session. A tool must be in the request to be
+    called: held back, files_edit came out as files_read again and again, up to 100 steps, however firmly the
+    model meant it (8 of 8 replays; 1 of 8 with it sent, 2026-12-22). ``kits``: each toolkit's
     description; ``parts``: the toolkits that are parts of the model (Toolkit.part); ``order``: the toolkits
     in the profile's order; ``origins``: where a toolkit the user added came from (a plugin, an MCP server)."""
 
@@ -70,7 +73,16 @@ class Toolset:
         self.origins = origins or {}
         self.tools = tools + (meta_tools(self) if deferred else [])
         self.by_name: Dict[str, Tool] = {t.name: t for t in self.tools + deferred}
-        self.sent = {t.name for t in self.tools}
+
+    @property
+    def sent(self) -> set:
+        return {t.name for t in self.tools}
+
+    def load(self, names: Iterable[str]) -> None:
+        """These go with every request from now on, after the ones that do already."""
+        names = set(names)
+        self.tools += [t for t in self.deferred if t.name in names]
+        self.deferred = [t for t in self.deferred if t.name not in names]
 
     def schemas(self) -> List[dict]:
         return [t.schema() for t in self.tools]
@@ -159,24 +171,32 @@ def meta_tools(toolset: Toolset) -> List[Tool]:
     @tool(readonly=True, args={"names": {"type": "array", "items": {"type": "string"},
                                          "description": "Names from YOUR TOOLS or tools_search."}})
     def tools_load(ctx: ToolContext, names: list):
-        """Load tools so you can use them: shows how to call each (description and parameters). Then call
-        them by name, like your other tools."""
+        """Add tools to yours, for the rest of this chat: from your next step you call them like the others."""
         names = [str(name) for name in names or []]
         unknown = [name for name in names if name not in toolset.by_name]
-        found = [toolset.by_name[name] for name in names if name in toolset.by_name and name not in META_TOOLS]
+        found = [name for name in names if name in toolset.by_name]
         if not found:
             raise ToolError(f"Unknown tools: {unknown or names}. Find tools with tools_search.")
-        head = "Loaded. Call them by name from now on, like your other tools."
-        if unknown:
-            head += f" Not found: {', '.join(unknown)} (find tools with tools_search)."
-        return head + "\n" + json.dumps([t.schema()["function"] for t in found], ensure_ascii=False, indent=1)
+        keep_loaded(ctx.store, ctx.run, toolset, found)
+        return "Loaded. They are among your tools from your next step on." + (
+            f" Not found: {', '.join(unknown)} (find tools with tools_search)." if unknown else "")
 
     return [tools_search, tools_load]
 
 
+def keep_loaded(store, run: dict, toolset: Toolset, names: List[str]) -> None:
+    """The session has these tools from now on: this run's next request, and its later runs."""
+    toolset.load(names)
+
+    def change(state):
+        state["loaded_tools"] = list(dict.fromkeys(state.get("loaded_tools", []) + names))
+        return state
+    store.update_session(run["app"], run["session"], "state", change)
+
+
 def build_toolset(kits: dict, profile: dict, kind: str, shell: str, origins: Optional[Dict[str, str]] = None,
-                  defer: bool = True) -> Toolset:
-    """``defer``: the tools that are not core are loaded when needed (see Toolset); else all go with each request."""
+                  later: Iterable[str] = ()) -> Toolset:
+    """``later``: the toolkits whose tools are loaded when needed (see Toolset); the others' go with each request."""
     tools: List[Tool] = []
     for internal in ('history', 'continuation'):
         if internal in kits:
@@ -192,14 +212,14 @@ def build_toolset(kits: dict, profile: dict, kind: str, shell: str, origins: Opt
         tools.append(Tool(name=action["name"], description=action.get("description", ""),
                           parameters=action.get("parameters") or {"type": "object", "properties": {}},
                           func=None, readonly=bool(action.get("readonly")), policy=action.get("policy", "auto"),
-                          toolkit="actions", core=bool(action.get("core")),
-                          action=True, only_in=("turn", "agent")))  # the app runs those of a live turn and of agents
+                          toolkit="actions", action=True, only_in=("turn", "agent")))  # the app runs those of a live turn and of agents
     tools = [t for t in tools
              if (t.only_in is None or kind in t.only_in) and not permissions.removed(t.name, profile["rules"])]
     if kind in ("task", "agent"):
         tools.append(task_progress)  # every worker keeps notes that outlive its context
     unique = list({t.name: t for t in tools}.values())
-    return Toolset([t for t in unique if t.core or not defer], [t for t in unique if defer and not t.core],
+    later = set(later)
+    return Toolset([t for t in unique if t.toolkit not in later], [t for t in unique if t.toolkit in later],
                    {name: kit.description for name, kit in kits.items()},
                    parts=[name for name, kit in kits.items() if kit.part],
                    order=list(dict.fromkeys(t.toolkit for t in unique)), origins=origins, withheld=withheld)
@@ -268,7 +288,7 @@ class Loop:
                 raise problem
             if run["kind"] == "compact":
                 return self._compact_now(run, profile, emit)
-            toolset, plugins = brain.toolset(profile, run["kind"]), brain.plugins.version
+            toolset, plugins = self._toolset(run, profile), brain.plugins.version
             if run["kind"] == "turn":
                 self._tool_news(run, profile, toolset)
             self.brain.runs.log_input(run, profile, emit)
@@ -285,7 +305,7 @@ class Loop:
                     self.compact(run, profile)
                 if brain.plugins.version != plugins:  # a plugin came, went or changed: the next step has it
                     profile = brain.profile(run["app"], run["session"], run["options"].get("profile"))
-                    toolset, plugins = brain.toolset(profile, run["kind"]), brain.plugins.version
+                    toolset, plugins = self._toolset(run, profile), brain.plugins.version
                 events = store.run_events(run_id)
                 steps = sum(1 for e in events if e["type"] == "assistant")
                 # no step limit unless the caller set one (an eval): a run ends when its work is done or it is stopped
@@ -320,6 +340,11 @@ class Loop:
             if error.type == "unknown":
                 logger.exception("Run %s failed", run_id)
             self.brain.runs.end(store.run(run_id), "failed", emit, error=error)
+
+    def _toolset(self, run: dict, profile: dict) -> Toolset:
+        toolset = self.brain.toolset(profile, run["kind"])
+        toolset.load(self.brain.store.session(run["app"], run["session"])["state"].get("loaded_tools", []))
+        return toolset
 
     def _unless_stopped(self, run_id: int, work: Callable, *args, **kwargs):
         """``work`` on its own thread; a stop ends the wait at once (Stopped) and leaves the work behind."""
@@ -384,6 +409,8 @@ class Loop:
             except ToolError as exc:
                 self._result(run, call, call["function"]["name"], {}, ToolResult(f"Error: {exc}"), "error", emit)
                 continue
+            if name not in toolset.sent:
+                keep_loaded(store, run, toolset, [name])
             if call["id"] in started and not tool_.readonly:
                 self._result(run, call, name, arguments, ToolResult(INTERRUPTED_CALL), "error", emit)
                 continue
@@ -421,7 +448,7 @@ class Loop:
                     shown = format_result(answer["result"])  # long ones go to a file, as a tool's do
                     shown = replace(shown, text=cap(ToolContext(self.brain, run, profile), shown.text, "action"))
                     self._result(run, call, name, arguments, shown, answer.get("status", "ok"), emit)
-                    self._attach(run, answer.get("images") or [])
+                    self._attach(run, [(name, arguments, url) for url in answer.get("images") or []])
                 else:  # the app runs it as soon as it is asked: only once the calls before it are done
                     if not waiting and not ready and (call["id"], "action_request") not in asked:
                         self.brain.runs.ask(run, "action", call["id"], name, arguments, emit)
@@ -447,8 +474,8 @@ class Loop:
         return True
 
     def _resolve_call(self, call: dict, toolset: Toolset):
-        """Any tool of the run may be called, sent with the request or not: loading only shows the model
-        how (a call with wrong arguments shows the parameters, see _run_tools)."""
+        """Any tool of the run may be called, sent with the request or not (a call with wrong arguments shows the
+        parameters, see _run_tools)."""
         name = (call.get("function") or {}).get("name", "")
         tool_ = toolset.by_name.get(name)
         if tool_ is None and name in toolset.withheld:
@@ -468,7 +495,7 @@ class Loop:
         if not ready:
             return
         attention = self.brain.runs.attention(run["id"])
-        attachments: List[str] = []
+        attachments: List[tuple] = []
 
         def work(item):
             call, name, tool_, arguments = item
@@ -499,7 +526,7 @@ class Loop:
             for (call, name, _, arguments), future in zip(items, futures):
                 result, status = future.result() if future.done() else (ToolResult(STOPPED_CALL), "error")
                 self._result(run, call, name, arguments, result, status, emit)
-                attachments.extend(result.images)
+                attachments.extend((name, arguments, url) for url in result.images)
 
         groups: List[list] = []  # in the model's order: reads next to each other run together
         for item in ready:
@@ -517,11 +544,13 @@ class Loop:
         if attention.stopped.is_set():
             raise Stopped()
 
-    def _attach(self, run: dict, images: List[str]) -> None:
-        """Images from tool results reach the model as one user message after the results."""
+    def _attach(self, run: dict, images: List[tuple]) -> None:
+        """Pictures from tool results reach the model as one user message after the results, each with the call it
+        is from (``images``: tool, arguments, picture): of several, and later on, it can tell which is which."""
         if images:
-            blocks = [{"type": "text", "text": "[Images from your tool calls]"}] + \
-                     [{"type": "image_url", "image_url": {"url": url}} for url in images]
+            blocks = [block for name, arguments, url in images for block in (
+                {"type": "text", "text": f"[Picture from {name} {json.dumps(arguments, ensure_ascii=False)}]"},
+                {"type": "image_url", "image_url": {"url": url}})]
             self.brain.store.add_event(run["app"], run["session"], run["id"], "attachment", {"content": blocks})
 
     def _result(self, run, call, name, arguments, result: ToolResult, status: str, emit) -> None:
@@ -596,7 +625,7 @@ class Loop:
         if used is None:
             compaction = store.last_compaction(run['app'], run['session'])
             events = store.events(run['app'], run['session'], after=compaction['upto'] if compaction else 0)
-            tools = brain.toolset(profile, run['kind'])
+            tools = self._toolset(run, profile)
             system = context.system_prompt(profile, brain.session_snapshot(profile), brain.shell_label(),
                                            tools.by_name, tools.toolmap(profile), brain.skills.prompt())
             used = context.estimate_tokens(context.project(events, compaction), system, tools.schemas())
@@ -690,7 +719,7 @@ class Loop:
         record = checkpoint.build(brain, run, profile, upto, model_summary)
         saved = checkpoint.save(brain, run, record)
         brain.refresh_snapshot(profile)
-        tools = brain.toolset(profile, run['kind'])
+        tools = self._toolset(run, profile)
         system = context.system_prompt(profile, brain.session_snapshot(profile), brain.shell_label(),
                                        tools.by_name, tools.toolmap(profile), brain.skills.prompt())
         fixed = context.estimate_tokens([], system, tools.schemas())
@@ -723,7 +752,7 @@ class Loop:
         if compacted:
             compaction = store.last_compaction(app, session)
             events = [e for e in store.events(app, session, after=compaction["upto"]) if e["type"] != "compaction"]
-            turn_tools = brain.toolset(profile, "turn")
+            turn_tools = self._toolset(run, profile)
             system = context.system_prompt(profile, brain.session_snapshot(profile), brain.shell_label(),
                                            turn_tools.by_name, turn_tools.toolmap(profile), brain.skills.prompt())
             after = context.estimate_tokens(context.project(events, compaction), system, turn_tools.schemas())
@@ -749,10 +778,11 @@ class Loop:
         silent = run["options"].get("reply") == "optional" and signal_format.is_silent(reply)
         if silent:
             reply = ""
-        elif not reply and run["kind"] == "turn" and not run["options"].get("asked_for_words"):
-            steps = sum(1 for e in self.brain.store.run_events(run["id"]) if e["type"] == "assistant")
-            if steps < (run["options"].get("max_steps") or steps + 1):  # once, and not on the last step
-                self.brain.store.update_run_options(run["id"], lambda options: {**options, "asked_for_words": True})
+        elif not reply:
+            # A model at times thinks of a call and then makes none: that ends nothing, whatever the run's kind.
+            said = [e["message"] for e in self.brain.store.run_events(run["id"]) if e["type"] == "assistant"]
+            again = len(said) > 1 and not (said[-2].get("content") or said[-2].get("tool_calls"))
+            if not again and len(said) < (run["options"].get("max_steps") or len(said) + 1):  # not on the last step
                 self.brain.note(run["app"], run["session"], EMPTY_REPLY)
                 return False
         if run["kind"] == "task" and run["options"].get("verify"):

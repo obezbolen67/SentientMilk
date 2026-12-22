@@ -1,0 +1,2 @@
+{"kind": "chat", "turns": ["Quick one: what's the difference between a list and a tuple in Python?", "And which one can be a dict key?"],
+ "check": {"most_tool_calls": 0, "reply_contains": ["tuple"]}}

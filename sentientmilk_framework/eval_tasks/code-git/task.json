@@ -1,0 +1,1 @@
+{"kind": "chat", "turns": ["Somewhere in the last commits the search got broken: it doesn't find 'Oat' any more when I type 'oat'. Which commit did it? Undo what that commit broke, keep everything that came later, and commit it."]}

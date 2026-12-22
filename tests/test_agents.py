@@ -487,7 +487,7 @@ def test_deleting_a_chat_while_its_agent_works_stops_it_and_it_goes_when_it_ends
 def test_an_agent_runs_the_apps_actions_too(brain):
     """It has her actions: the app hears agent.input_required with the action waiting, runs it, answers."""
     brain.client.declare_app("acts", toolkits=["files", "agents"], actions=[
-        {"name": "look", "description": "See the screen.", "readonly": True, "core": True}])
+        {"name": "look", "description": "See the screen.", "readonly": True}])
 
     def route(payload):
         if is_agent(payload):
@@ -511,7 +511,7 @@ def test_actions_only_the_lead_may_call_are_not_an_agents(brain):
     """An action declared with agents: false (the app's computer) is the lead's: an agent has no such tool,
     its YOUR TOOLS says whose it is, a call to it says to ask the lead, and the lead keeps it."""
     brain.client.declare_app("pc", toolkits=["files", "agents"], actions=[
-        {"name": "look", "description": "See the screen.", "readonly": True, "core": True, "agents": False},
+        {"name": "look", "description": "See the screen.", "readonly": True, "agents": False},
         {"name": "send", "description": "Give the user a file.", "readonly": True}])
     seen = {}
 

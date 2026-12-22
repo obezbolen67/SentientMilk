@@ -281,6 +281,9 @@ def main(argv=None) -> None:
     evaluate.add_argument("names", nargs="*")
     evaluate.add_argument("--model", default="")
     evaluate.add_argument("--report", default="", help="write the results as JSON here")
+    evaluate.add_argument("--runs", type=int, default=1, help="how often to run each task")
+    evaluate.add_argument("--jobs", type=int, default=1, help="how many to run side by side")
+    evaluate.add_argument("--keep", default="", help="keep every run's brain and work folder here, to read")
     evaluate.add_argument("--context-pair", action="store_true",
                           help="run chat tasks both normally and with compaction between every turn")
     args = parser.parse_args(argv)
@@ -305,7 +308,8 @@ def main(argv=None) -> None:
     if args.command == "eval":
         from .evals import main as run_evals
 
-        return run_evals(args.names, model=args.model, report=args.report, context_pair=args.context_pair)
+        return run_evals(args.names, model=args.model, report=args.report, context_pair=args.context_pair,
+                         runs=args.runs, jobs=args.jobs, keep=args.keep)
     client = connect(home)
     if args.command == "config":
         if args.changes:

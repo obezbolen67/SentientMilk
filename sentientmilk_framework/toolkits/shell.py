@@ -4,10 +4,12 @@ download is slow, and asked for longer waits it always does), and gets a note wh
 A model that needs the result waits for it with shell_output(wait=...); in a turn of an app that
 calls back (its end starts a new turn) it waits briefly and is told to end its turn instead."""
 
+import functools
 import logging
 import os
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -29,14 +31,40 @@ def shell_name(setting: str) -> str:
     return setting or ("powershell" if os.name == "nt" else "bash")
 
 
+@functools.lru_cache
+def scripts_off(name: str) -> bool:
+    """PowerShell runs no script files here (Windows' execution policy, Restricted unless the user changed it)."""
+    if name not in ("powershell", "pwsh") or os.name != "nt":
+        return False
+    try:
+        policy = subprocess.run([name, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Get-ExecutionPolicy"],
+                                capture_output=True, text=True, timeout=20, creationflags=_NO_WINDOW).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return policy in ("Restricted", "AllSigned")
+
+
+def label(setting: str) -> str:
+    """The shell as the model is told of it."""
+    name = shell_name(setting)
+    return {"powershell": "Windows PowerShell 5.1", "pwsh": "PowerShell 7", "cmd": "cmd.exe"}.get(name, name) + (
+        " (it may not run script files here: a program that comes as a .ps1 and a .cmd, as npm and npx do, is called "
+        "by its .cmd name, e.g. npm.cmd test)" if scripts_off(name) else "")
+
+
 def command_line(setting: str, command: str) -> list:
     name = shell_name(setting)
     if name in ("powershell", "pwsh"):
         # PowerShell 5.1 writes in the console code page unless told otherwise.
         prefix = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'; "
+        if name == "powershell":  # UTF-8 where PowerShell 7 has it: it piped "?" for Cyrillic, > wrote UTF-16
+            prefix += ("$OutputEncoding = New-Object System.Text.UTF8Encoding $false; $PSDefaultParameterValues = "
+                       "@{'Out-File:Encoding' = 'utf8'; 'Get-Content:Encoding' = 'utf8'}; ")
         # Its own exit code is 1 for any failure, and `2>&1` makes a program's stderr lines errors: a program
-        # that exits 0 with a warning "failed". The last program's own exit code says how it went.
-        suffix = "\n$ok = $?; if ($LASTEXITCODE -is [int]) { exit $LASTEXITCODE } elseif (-not $ok) { exit 1 }"
+        # that exits 0 with a warning "failed". The last program's own exit code says how it went. Set, not `exit`:
+        # that drops a table PowerShell still holds back (dir | select Name, Length; python x.py showed no files).
+        suffix = ("\n$ok = $?; if ($LASTEXITCODE -is [int]) { $host.SetShouldExit($LASTEXITCODE) } "
+                  "elseif (-not $ok) { $host.SetShouldExit(1) }")
         return ["powershell.exe" if name == "powershell" else "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive",
                 "-Command", prefix + command + suffix]
     if name == "cmd":
@@ -45,7 +73,10 @@ def command_line(setting: str, command: str) -> list:
 
 
 def _popen(command: list, folder: Path, **kwargs) -> subprocess.Popen:
-    return subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+    # Output goes to a file, where Python writes the old code page (a crash on "┌" or Cyrillic) and only once a
+    # buffer is full (a job seems to do nothing): this has it write as it does in a terminal.
+    environment = {"PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", **os.environ}
+    return subprocess.Popen(command, cwd=folder, stderr=subprocess.STDOUT, env=environment,
                             creationflags=_NO_WINDOW, start_new_session=os.name != "nt", **kwargs)
 
 
@@ -73,12 +104,24 @@ def _folder(ctx: ToolContext, folder: str) -> Path:
     return path
 
 
-@tool(core=True, rule_arg="command", args={
+def _whole(command: str, stdin: str) -> str:
+    return f"{command}\n{stdin}" if stdin else command
+
+
+def _seen(_brain, _run, arguments: dict) -> dict:
+    """What a program is given to run is part of the command for the rules and the user's approval."""
+    shown = {key: value for key, value in arguments.items() if key != "stdin"}
+    return {**shown, "command": _whole(str(arguments.get("command") or ""), str(arguments.get("stdin") or ""))}
+
+
+@tool(rule_arg="command", seen=_seen, args={
     "command": "The command line, in the shell named above.",
+    "stdin": "Text for the command to read as its input, taken as it is, with nothing to quote or escape: the way "
+             "to run code of more than a few plain words (command: python -, stdin: the code).",
     "cwd": "Folder to run in (default: the working folder).",
     "timeout": f"Seconds to wait for it, at most {WAIT}; still running then, it goes on as a background job.",
     "background": "Start it as a job and return at once: for servers, watchers and anything you know is long."})
-def shell_run(ctx: ToolContext, command: str, cwd: str = "", timeout: int = WAIT,
+def shell_run(ctx: ToolContext, command: str, stdin: str = "", cwd: str = "", timeout: int = WAIT,
               background: bool = False):
     """Run a command in {shell}. Output (stdout and stderr together, so no 2>&1) comes back with the exit
     code; a command still running after timeout goes on as a background job, so you can work on while it runs.
@@ -90,8 +133,9 @@ def shell_run(ctx: ToolContext, command: str, cwd: str = "", timeout: int = WAIT
     if not command.strip():
         raise ToolError("command is empty.")
     folder = _folder(ctx, cwd)
+    whole = _whole(command, stdin)
     same = next((job for job in ctx.store.jobs(ctx.app, time.time(), limit=1000) if job["status"] == "running"
-                 and job["command"].strip() == command.strip() and os.path.normcase(job["cwd"] or "")
+                 and job["command"].strip() == whole.strip() and os.path.normcase(job["cwd"] or "")
                  == os.path.normcase(str(folder))), None)
     if same:  # seen twice in a row: the same download started again while the first still ran
         raise ToolError(f"Not started: job {same['id']} runs this same command in this folder already (for "
@@ -101,12 +145,15 @@ def shell_run(ctx: ToolContext, command: str, cwd: str = "", timeout: int = WAIT
     log = ctx.run_dir() / f"job-{time.time_ns()}.log"  # a file, not a pipe: the command may outlive the call
     output = open(log, "wb")
     try:
-        process = _popen(line, folder, stdout=output)
+        with tempfile.TemporaryFile() as given:
+            given.write(stdin.encode("utf-8"))
+            given.seek(0)
+            process = _popen(line, folder, stdout=output, stdin=given if stdin else subprocess.DEVNULL)
     except OSError as exc:
         output.close()
         raise ToolError(f"Could not start the shell: {exc}")
     if background:
-        job = _keep_as_job(ctx, command, folder, log, process, output)
+        job = _keep_as_job(ctx, whole, folder, log, process, output)
         if ctx.called_back:
             return (f"Started job {job}; you are called back when it ends (a new turn, with its last lines). End "
                     f"your turn now unless you have other work meanwhile: do not wait for it. shell_output(job={job}) "
@@ -128,7 +175,7 @@ def shell_run(ctx: ToolContext, command: str, cwd: str = "", timeout: int = WAIT
             return cap(ctx, f"[stopped: {STOPPED_BY_USER} The command was ended.]\n{so_far}".rstrip(), "shell")
         if ctx.attention.woken.is_set() or time.monotonic() >= deadline:
             why = MESSAGE_FROM_USER if ctx.attention.woken.is_set() else f"Still running after {timeout} s."
-            job = _keep_as_job(ctx, command, folder, log, process, output)
+            job = _keep_as_job(ctx, whole, folder, log, process, output)
             so_far = "\n".join(_lines(str(log))[-40:])
             if ctx.called_back:
                 return cap(ctx, f"[{why} It goes on as background job {job}, and you are called back when it ends "
@@ -221,7 +268,7 @@ def _job(ctx: ToolContext, job: int) -> dict:
     return record
 
 
-@tool(core=True, readonly=True, args={"job": "Job id from shell_run.", "since": "Skip this many lines (to read only new ones).",
+@tool(readonly=True, args={"job": "Job id from shell_run.", "since": "Skip this many lines (to read only new ones).",
                             "wait": "Seconds to wait for the job to end first; 0 reads at once."})
 def shell_output(ctx: ToolContext, job: int, since: int = 0, wait: int = 0):
     """Output of a background job so far, and whether it is still running."""

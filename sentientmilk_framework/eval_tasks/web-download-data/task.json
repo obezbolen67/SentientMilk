@@ -1,0 +1,1 @@
+{"kind": "chat", "turns": ["Get the list of all countries with their capitals from https://raw.githubusercontent.com/mledoze/countries/master/countries.json and make capitals.csv from it: country,capital, sorted by country, the common English names. How many countries in there have no capital?"]}

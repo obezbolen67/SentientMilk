@@ -23,7 +23,7 @@ def render(items: list) -> str:
     return "\n".join(f"{n}. [{STATUSES[item['status']]}] {item['text']}" for n, item in enumerate(items, 1))
 
 
-@tool(core=True, policy="auto", args={"items": ITEMS},
+@tool(policy="auto", args={"items": ITEMS},
       guide="For work with three or more steps, keep a todo list with todo_write and keep it current.")
 def todo_write(ctx: ToolContext, items: list):
     """Keep a todo list for work with three or more steps: write it before you start, then send the whole

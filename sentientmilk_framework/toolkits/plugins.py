@@ -24,7 +24,7 @@ def _report(ctx: ToolContext, info: dict, done: str) -> str:
                 f"Fix its files and call plugin_reload(name={info['name']!r}).")
     names = _tools_of(ctx, info)
     lines = [f"{done} {info['name']} {info['version']}: " +
-             (f"{len(names)} tools ({', '.join(names)}). Load them with tools_load and call them by name."
+             (f"{len(names)} tools ({', '.join(names)}). Add them to yours with tools_load, then call them."
               if names else "no tools.")]
     if info["mcp"]:
         lines.append(f"Its MCP servers ({', '.join(info['mcp'])}) run once the user trusts it.")

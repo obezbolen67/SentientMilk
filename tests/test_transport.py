@@ -25,45 +25,33 @@ def images(messages):
             for block in m["content"] if block.get("type") == "image_url"]
 
 
-def test_only_the_newest_screenshots_are_sent():
-    small = data_url((40, 30))
+def test_pictures_stay_as_they_went_until_the_budget_is_full():
+    """What it looked at it can go back to, and the prompt cache keeps hitting: only past the budget the older ones
+    go, down to half of it at once, so that the past changes once in many steps and not at each."""
+    picture = data_url((800, 500), "JPEG")  # one for all: noise compresses a little differently each time
     messages = [{"role": "user", "content": [{"type": "text", "text": f"turn {i}"},
-                                             {"type": "image_url", "image_url": {"url": small}}]}
-                for i in range(1000)]
+                                             {"type": "image_url", "image_url": {"url": picture}}]} for i in range(20)]
     original = json.dumps(messages)
-    projected = transport.prepare_messages(messages, 800 * 1024)
+    everything = transport.prepare_messages(messages, 10 ** 9)
     assert json.dumps(messages) == original
-    assert 3 <= len(images(projected)) <= 6
-    assert projected[0]["content"] == f"turn 0\n{transport.OMITTED_IMAGE}"
-    assert image_side(images(projected)[-1])[1] == "JPEG"
-
-
-def test_only_a_few_screenshots_go_and_the_past_changes_every_fourth():
-    """The provider took 35-45 s a call to read 42 old screenshots (2026-11-07), against 14 s for the same
-    request without them. Only the newest few go: at least 3, fewer than 7. The prompt cache reuses a
-    request only as far as the next one repeats it, and a new screenshot (in a user message) makes the
-    provider re-read from the previous user message anyway: so the image before it may become a
-    thumbnail, while older ones turn into notes four at a time, not one at every step."""
-    messages = [{"role": "user", "content": [{"type": "text", "text": f"turn {i}"},
-                                             {"type": "image_url", "image_url": {"url": data_url((800, 500))}}]}
-                for i in range(12)]
-    sent = [transport.prepare_messages(messages[:n], 10 ** 9) for n in range(1, len(messages) + 1)]
-    assert [len(images(request)) for request in sent] == [1, 2, 3, 4, 5, 6, 3, 4, 5, 6, 3, 4]
-    assert [n for n in range(1, len(sent)) if sent[n][:n - 1] != sent[n - 1][:n - 1]] == [6, 10]
-    assert [image_side(url)[0] for url in images(sent[-1])] == [256] * 3 + [800]
+    assert [image_side(url) for url in images(everything)] == [(800, "JPEG")] * 20
+    budget = len(json.dumps(everything[:8], ensure_ascii=False, separators=(",", ":")).encode()) + 20_000  # room for what is left in their place
+    sent = [transport.prepare_messages(messages[:n], budget) for n in range(1, len(messages) + 1)]
+    assert [len(images(request)) for request in sent] == [1, 2, 3, 4, 5, 6, 7, 8] + [4, 5, 6, 7, 8] * 2 + [4, 5]
+    assert [n for n in range(1, len(sent)) if sent[n][:n] != sent[n - 1]] == [8, 13, 18]
     assert sent[-1][0]["content"] == f"turn 0\n{transport.OMITTED_IMAGE}"
+    assert all(image_side(url)[0] == 800 for url in images(sent[-1]))
 
 
 def test_the_newest_steps_images_are_all_readable():
-    # frames of a motion, or a before and after, come in one step and are compared: none is a thumbnail
-    older = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url((800, 500))}}]}
+    # frames of a motion, or a before and after, come in one step and are compared: past the budget too none goes
+    older = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url((800, 500), "JPEG")}}]}
              for _ in range(5)]
     frames = [{"type": "image_url", "image_url": {"url": data_url((800, 500))}} for _ in range(6)]
     messages = older + [{"role": "user", "content": [{"type": "text", "text": "[Images]"}, *frames]}]
     sent = images(transport.prepare_messages(messages, 10 ** 9))
-    assert [image_side(url)[0] for url in sent][-6:] == [800] * 6
-    assert all(image_side(url)[0] == 256 for url in sent[:-6])
-    over = len(json.dumps(transport.prepare_messages(messages, 10 ** 9), separators=(",", ":")).encode()) - 1
+    assert [image_side(url)[0] for url in sent] == [800] * 11
+    over = len(json.dumps(transport.prepare_messages(messages, 10 ** 9), separators=(",", ":")).encode()) // 2
     assert len(images(transport.prepare_messages(messages, over))) == 6  # over budget: shrunk, never dropped
     many = [{"role": "user", "content": [{"type": "text", "text": "[Images]"}] + frames * 2}]  # no caps: all 12
     assert [image_side(url)[0] for url in images(transport.prepare_messages(many, 10 ** 9))] == [800] * 12
@@ -72,13 +60,13 @@ def test_the_newest_steps_images_are_all_readable():
     assert len(sides) == 12 and max(sides) < 800  # past the budget they go smaller, not away
 
 
-def test_over_budget_drops_the_older_half_then_shrinks_the_newest():
+def test_over_budget_drops_older_ones_to_half_of_it_then_shrinks_the_newest():
     messages = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url((900, 600))}}]}
                 for _ in range(4)]
     full = transport.prepare_messages(messages, 10 ** 9)
     size = len(json.dumps(full, separators=(",", ":")).encode())
     fewer = transport.prepare_messages(messages, size - 1)
-    assert len(images(fewer)) == 3
+    assert len(images(fewer)) <= 2
     assert image_side(images(fewer)[-1])[0] == 900
 
     newest_only = transport.prepare_messages(messages[-1:], 10 ** 9)

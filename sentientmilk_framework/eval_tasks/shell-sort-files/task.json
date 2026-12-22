@@ -1,0 +1,1 @@
+{"kind": "chat", "turns": ["Can you sort the files in the photos folder into folders by year and month, like 2025/03? The date is in most names, but written in different ways; where the name has none, use the file's modified date. Keep the names, and if two would get the same name keep both."]}

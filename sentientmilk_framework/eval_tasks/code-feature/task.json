@@ -1,0 +1,1 @@
+{"kind": "chat", "turns": ["Add undo to this to-do app: `python -m todo undo` takes back the last change, whatever it was (add, done, remove, clear), and can be repeated to go further back. When there is nothing left to undo it should say 'Nothing to undo.' and exit with code 1. Cover it with tests and mention it in the README."]}

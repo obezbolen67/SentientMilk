@@ -3,7 +3,7 @@
 from . import ToolContext, ToolError, Toolkit, tool
 
 
-@tool(core=True, policy='auto', args={'note': 'Progress, decisions and the next unfinished action.'},
+@tool(policy='auto', args={'note': 'Progress, decisions and the next unfinished action.'},
       guide='At a completed milestone during long work, use context_compact with progress and next steps. '
             'Keep your todo current. Original evidence remains available through history_read/search.')
 def context_compact(ctx: ToolContext, note: str):

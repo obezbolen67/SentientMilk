@@ -21,7 +21,7 @@ def _render(event: dict) -> str:
     return BASE64.sub("[base64 data omitted]", json.dumps(record, ensure_ascii=False, indent=2))
 
 
-@tool(readonly=True, core=True, guide=GUIDE, args={
+@tool(readonly=True, guide=GUIDE, args={
     "event": "An immutable event id from this session; 0 lists bounded event previews instead.",
     "offset": "With event: skip this many characters (12,000 per page). Otherwise skip useful events (40 per page)."})
 def history_read(ctx: ToolContext, event: int = 0, offset: int = 0):
@@ -63,7 +63,7 @@ def history_read(ctx: ToolContext, event: int = 0, offset: int = 0):
     return "\n".join(lines)
 
 
-@tool(readonly=True, core=True, args={
+@tool(readonly=True, args={
     "query": "Words to find in original events of this session (any case).",
     "offset": "Skip this many matching events; each page contains up to 40."})
 def history_search(ctx: ToolContext, query: str, offset: int = 0):

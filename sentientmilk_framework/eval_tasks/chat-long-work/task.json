@@ -1,0 +1,6 @@
+{"kind": "chat", "turns": [
+ "Make a small Python package `units` here: units/convert.py with convert(value, source, target) for lengths (mm, cm, m, km, inch, foot, mile). Unknown units raise ValueError. Never use float division results without rounding to 6 places. Add tests.",
+ "Now weights too: g, kg, lb, oz. Converting a length to a weight is a ValueError.",
+ "And temperatures: C, F, K. Below absolute zero is a ValueError.",
+ "Make it usable from the terminal: python -m units 5 km mile prints 3.106856 and nothing else; an error goes to stderr with exit code 2.",
+ "Last thing: unit names should work in any case and with a plural s (Miles, KG, feet), but not for K and C and F, those stay exact. Then run everything once more and tell me what it can do now, in two sentences."]}

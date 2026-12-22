@@ -54,7 +54,7 @@ class Gone(Exception):
 
 def key(message: dict) -> str:
     """What a message says, to tell whether a conversation goes on: its pictures and the words that stand in
-    for dropped ones left out (the loop shrinks older pictures and drops the oldest at every step)."""
+    for dropped ones left out (past the budget the loop drops the oldest pictures)."""
     content = message.get("content")
     text = content if isinstance(content, str) else "\n".join(
         b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")

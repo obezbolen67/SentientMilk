@@ -71,7 +71,7 @@ def test_a_relative_path_meets_the_rules_where_the_file_tools_put_it(brain):
 
 def test_app_actions_run_in_the_app(brain):
     brain.client.declare_app("bot", name="Bot", toolkits=[], actions=[
-        {"name": "wave", "description": "Wave at the user.", "core": True, "parameters": {
+        {"name": "wave", "description": "Wave at the user.", "parameters": {
             "type": "object", "properties": {"times": {"type": "integer"}}}}])
     brain.provider.replies += [tool_call("wave", {"times": 2}, "w1"), "I waved."]
     asked = []
@@ -344,6 +344,14 @@ def test_an_empty_reply_goes_back_once_for_words_the_user_can_read(brain):
     assert brain.client.turn("cli", "main", "a job ended", reply="optional")["silent"]
     brain.provider.replies += [""]  # on the last step an empty reply beats a budget error
     assert brain.client.turn("cli", "main", "last", max_steps=1)["reply"] == ""
+
+
+def test_an_empty_message_does_not_end_a_task(brain):
+    """It thought "edit the three files", called nothing and said nothing: the task was reported as done."""
+    brain.provider.replies += ["", tool_call("files_find", {"pattern": "*"}, "f"), "", "Three files."]
+    task = brain.client.start_task("cli", "count the files")
+    done = wait_for(lambda: brain.store.run(task["id"])["status"] == "completed" and brain.store.run(task["id"]))
+    assert done["result"]["reply"] == "Three files."  # asked each time it happens
 
 
 def test_a_turn_has_no_step_limit_unless_the_caller_sets_one(brain):

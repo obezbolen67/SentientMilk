@@ -181,8 +181,8 @@ def test_search_pagination_keeps_large_queries_out_of_saved_output(brain, own_hi
     assert len(found) < 12_000 and "offset=40" in found
 
 
-def test_history_tools_are_core_readonly_and_accept_no_other_session():
+def test_history_tools_are_readonly_and_accept_no_other_session():
     assert kit.TOOLKIT.part is True
     for item in kit.TOOLKIT.tools:
-        assert item.core and item.readonly and item.policy == "auto"
+        assert item.readonly and item.policy == "auto"
         assert not {"app", "session", "agent"} & item.parameters["properties"].keys()
