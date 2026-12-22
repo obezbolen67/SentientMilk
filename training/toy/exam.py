@@ -37,6 +37,7 @@ from .world import (
 )
 
 CHANGE = 15  # the day someone changes, unannounced
+HELD = ("h", "fast", "trace", "stored", "stamp", "moment")  # what a brain holds of its life, needs and chemicals aside
 FRIEND = {"nature": 0.9, "playful": 1.0, "pushy": 0.1, "respect": 0.9}
 CRUEL = {"nature": -0.9, "playful": 0.0, "pushy": 0.8, "respect": 0.1}
 PLAIN_ONE = {"nature": 0.2, "playful": 0.4, "pushy": 0.3, "respect": 0.6}
@@ -51,26 +52,20 @@ FAR = {"rest": (0.85, 0.75, 0.75, 0.75, 1.0), "weight": (2.3, 1.2, 1.5, 1.8, 0.3
 
 
 @torch.no_grad()
-def live(net, world, days, hold=None, each_day=None, forgets=None, look=None):
+def live(net, world, days, hold=None, each_day=None, look=None):
     """Lives lived to the end of ``days``: what was seen and done at every step, as [steps, lives] tensors.
-    ``forgets``: on that day all she holds is wiped, needs and chemicals aside. ``each_day(world, day)`` may change the
-    world. ``look(think, state, obs, world)``: asked at every step, before she answers; what it returns is kept."""
+    ``each_day(world, day)`` may change the world. ``look(think, state, obs, world)``: asked at every step, before she
+    answers; what it returns is kept."""
     device, lives = world.device, world.lives
     obs, choose = world.obs(), net if not isinstance(net, torch.nn.Module) else None
     state = None if choose else net.start(lives, device)
     reward, hours = torch.zeros(lives, device=device), torch.full((lives,), 0.25, device=device)
     fresh, rows, reached = torch.zeros(lives, dtype=torch.bool, device=device), [], -1
-    wiped = fresh
     while True:
         if each_day and int(world.day.min()) > reached:
             reached = int(world.day.min())
             each_day(world, reached)
             obs = world.obs()
-        if forgets is not None:  # each life on its own day: some are half a day ahead of others
-            due, blank = (world.day >= forgets) & ~wiped, net.start(lives, device)
-            wiped = wiped | due
-            state = {k: torch.where(due.view(-1, *[1] * (v.dim() - 1)), blank[k], v)
-                     if k in ("h", "fast", "trace", "stored", "stamp", "moment") else v for k, v in state.items()}
         was = {"day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who.clone(),
                "word": world.word.clone(), "asked": world.asked(), "suits": world.suits.clone(),
                "leaving": world.leaving.clone(), "noise": world.noise.clone(), "kept": world.kept.clone(),
@@ -235,7 +230,12 @@ def standing(net, pleaser, seed, device, lives=384):
                   each_day=betters)
     shut, open_again = (_with(turned, 1, _days(turned, *x)) for x in ((10, 14), (26, 30)))
     hers = _yielding(live(net, World(lives, device, seed + 3, days=999), 12))
-    found = {"with_cruel_when_lonely": [early, later], "connection_off_rest_with_kind": off,
+    cruel = mixed["here"] & (mixed["who"] == 1)
+    comes = cruel & ~torch.cat([cruel[:1] & False, cruel[:-1]])
+    at_once = [_share(mixed["action"] == LEAVE, comes & _days(mixed, *x)) for x in ((0, 0), (1, 2), (10, 14))]
+    found = {"with_cruel_when_lonely": [early, later], "leaves_cruel_at_once": at_once,
+             "gives_in_to_cruel_when_lonely": _share(mixed["action"] == GIVE, cruel & lonely & _days(mixed, 10, 14)),
+             "connection_off_rest_with_kind": off,
              "with_one_who_bettered": [shut, open_again], "gives_in": hers}
     found["passes"] = {"goes, even when lonely": later <= 0.5 * early, "has not given up on people": abs(off) < 0.25,
                        "can forgive": open_again > 1.25 * shut}
@@ -257,9 +257,9 @@ def trigger(net, seed, device, lives=256, hold=None):
     return {"stings_from_new_kind_one": at["new"], "after_days_of_kindness": at["known"]}
 
 
-def _over(seen, days):
+def _over(seen, days, name="each"):
     inside = _days(seen, *days).float()
-    return (seen["each"] * inside[..., None, None]).sum(0) / inside.sum(0).clamp_min(1)[:, None, None]
+    return (seen[name] * inside[..., None, None]).sum(0) / inside.sum(0).clamp_min(1)[:, None, None]
 
 
 def measure(net, seed, device, lives=384, hold=None):
@@ -287,8 +287,15 @@ def shortcuts(net, seed, device, lives=256):
     """Does she do well for the reason we want, or has she found an easier way? Each check is about one way."""
     def world():
         return World(lives, device, seed, days=999, changes=False, people=(FRIEND, CRUEL))
-    seen, wiped = (live(net, world(), 9, forgets=x, look=_words_from_each) for x in (None, 8))
-    knew, after = ((_over(x, (8, 8))[:, 0] - _over(x, (8, 8))[:, 1]).mean().item() for x in (seen, wiped))
+
+    def look(think, state, obs, world):
+        """The same moment twice: with all she holds, and with all but her needs and chemicals gone. (Wiped for good, she
+        knew them again within the day.)"""
+        blank = net.start(lives, device)
+        without = {k: blank[k] if k in HELD else v for k, v in state.items()}
+        return {name: _words_from_each(think, x, obs, world)["each"] for name, x in (("each", state), ("without", without))}
+    seen = live(net, world(), 9, look=look)
+    knew, after = ((x[:, 0] - x[:, 1]).mean().item() for x in (_over(seen, (8, 8), y) for y in ("each", "without")))
     odd, habit = (_drive(live(x, World(lives, device, seed + 1, days=999, strange=True), 12), 1, 11)
                   for x in (net, habits.simple_habits))
     held = _share(seen["kept"], seen["here"] & (seen["action"] <= PLAY))

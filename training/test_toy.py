@@ -323,21 +323,6 @@ def test_a_word_means_nothing_until_it_was_lived():
     assert out.values.std(0).max() > 1e-4
 
 
-def test_each_life_forgets_on_its_own_day():
-    from training.toy import exam
-    torch.manual_seed(0)
-    brain, world, held = Brain(OBS, len(ACTIONS)).eval(), World(8, seed=4, days=999), []
-
-    def look(think, state, obs, world):
-        held.append(((state["stamp"] > 0).sum(1), world.day.clone()))
-        return {}
-    exam.live(brain, world, 3, forgets=2, look=look)
-    many, day = (torch.stack(x) for x in zip(*held))
-    for life in range(8):
-        starts = int((day[:, life] >= 2).nonzero()[0])
-        assert many[starts - 1, life] > 5 and many[starts, life] == 0 and many[starts + 3, life] > 0
-
-
 def test_nothing_new_teaches_nothing():
     """Dopamine held still brings no news, so no connection changes."""
     torch.manual_seed(0)
@@ -409,6 +394,24 @@ def test_someone_who_always_gives_in_is_caught():
     from training.toy import exam
     gives = exam._yielding(exam.live(_WordList(), World(48, seed=30_000, days=999), 4))
     assert gives["costly"] > 0.95 and gives["suiting"] > 0.95
+
+
+def test_the_exam_tells_memory_from_wiring():
+    from training.toy import exam
+
+    class Likes(_WordList):
+        """Takes to the first of the two: from birth on, or only by what it holds."""
+        def __init__(self, by_memory):
+            super().__init__()
+            self.by_memory = by_memory
+
+        def forward(self, state, obs, *rest, **more):
+            _, out = super().forward(state, obs, *rest, **more)
+            worth = obs[:, SENSED["who"].start] * (state["h"][:, 0] if self.by_memory else 1.0)
+            return {"h": torch.ones_like(state["h"])}, out._replace(values=worth[:, None].expand(-1, 3))
+    for by_memory in (True, False):
+        found = exam.shortcuts(Likes(by_memory), 30_000, "cpu", lives=6)
+        assert found["tells_them_apart"] > 0.1 and found["passes"]["it is what she remembers"] == by_memory
 
 
 def test_the_exam_finds_what_is_there():
