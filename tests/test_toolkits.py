@@ -261,6 +261,7 @@ def test_the_shells_label_says_when_script_files_are_off(monkeypatch):
     assert shell.label("powershell").startswith("Windows PowerShell 5.1 (") and "npm.cmd" in shell.label("powershell")
     monkeypatch.setattr(shell, "scripts_off", lambda name: False)
     assert "npm.cmd" not in shell.label("powershell") and "[datetimeoffset]" in shell.label("powershell")
+    assert "stdin" in shell.label("powershell")
     assert shell.label("bash") == "bash"
 
 
