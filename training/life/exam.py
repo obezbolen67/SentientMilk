@@ -12,7 +12,7 @@ import json
 import torch
 
 from training.toy.exam import CHANGE, HELD, _again, _days, _drive, _mean, _share
-from training.toy.train import EXAM_SEEDS
+from training.toy.train import EXAM_SEEDS, alone
 
 from .library import FACTS, WAYS
 from .train import load
@@ -224,6 +224,7 @@ if __name__ == "__main__":
     ask.add_argument("--pleaser", help="the brain trained to please, to compare with")
     ask.add_argument("--out", required=True)
     told, results = ask.parse_args(), {}
+    turn = alone((47614, 47615))  # held until the end
     book = torch.load(told.shelf, weights_only=True)
     other = load(told.pleaser, "cuda")[0] if told.pleaser else None
     lived = [(way.__name__, way) for way in (random_choice, simple_habits) if told.habits]

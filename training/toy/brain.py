@@ -179,9 +179,11 @@ class Brain(_Net):
         return obs * (1.0 - self.is_word * self.on[3])
 
     def _hold(self, levels, hold):
+        """``hold``: chemicals kept at a level, by name: a number, or one for each life (nan: this one's is free)."""
         for name, level in (hold or {}).items():
             at = torch.arange(len(CHEMICALS), device=levels.device) == CHEMICALS.index(name)
-            levels = torch.where(at, level, levels)
+            level = torch.as_tensor(level, dtype=levels.dtype, device=levels.device).view(-1, 1)
+            levels = torch.where(at & ~level.isnan(), level, levels)
         return levels
 
     def _release(self, s, obs, guesses, reward, hours):

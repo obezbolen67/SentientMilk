@@ -41,17 +41,19 @@ def step_aside():
 torch.backends.cuda.matmul.allow_tf32 = True
 
 
-def alone():
-    """Wait until no other training has the graphics card: one after another is faster than several at once.
+def alone(places=(47613,)):
+    """Wait until no other training has the graphics card: one after another is faster than several at once. An exam
+    keeps the card half busy: two may go on at once (``places``), five overfilled it and hung it.
     Keep what is returned: the turn lasts as long as it does."""
     while True:
-        turn = socket.socket()
-        try:
-            turn.bind(("127.0.0.1", 47613))
-            return turn
-        except OSError:
-            turn.close()
-            time.sleep(1.0)
+        for place in places:
+            turn = socket.socket()
+            try:
+                turn.bind(("127.0.0.1", place))
+                return turn
+            except OSError:
+                turn.close()
+        time.sleep(1.0)
 
 
 def make(kind):

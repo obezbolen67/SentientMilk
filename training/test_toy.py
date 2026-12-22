@@ -11,6 +11,7 @@ from training.toy.world import (
     GIVE,
     HOSTILE,
     LEAVE,
+    MIDDLE,
     OBJECT,
     OBS,
     OPEN,
@@ -441,7 +442,24 @@ def test_the_whole_exam_runs_on_an_untrained_brain():
     brain = Brain(OBS, len(ACTIONS))
     seen = exam.live(brain, World(6, seed=1, days=999), 16)
     assert exam.foresees(seen)["she"] > 0 and seen["levels"].shape[2] == len(CHEMICALS)
-    assert {"drive", "look_selectivity", "effort_late"} <= set(exam.measure(brain, 1, "cpu", lives=4))
+    found = exam.measure(brain, 1, "cpu", lives=3, holds=(None, {"dopamine": 0.5}))
+    assert len(found) == 2 and {"drive", "look_selectivity", "effort_late"} <= set(found[0])
+
+
+def test_one_crowd_can_be_asked_several_things():
+    """Some lives with a chemical held and some without; some as one character and some as another."""
+    from training.toy import exam
+    hold = exam._holds((None, {"dopamine": 0.3}, {"serotonin": 0.9}), 2, "cpu")
+    levels = Brain(OBS, len(ACTIONS))._hold(torch.full((6, 5), 0.5), hold)
+    kept = torch.full((6, 5), 0.5)
+    kept[2:4, 0], kept[4:, 1] = 0.3, 0.9
+    assert torch.equal(levels, kept)
+    world = World(6, character=(None, exam.FAR, exam.CHARACTERS["calm"]))
+    assert torch.allclose(world.rest[2:4], torch.tensor(exam.FAR["rest"]))
+    assert torch.allclose(world.chart[4:], torch.tensor(exam.CHARACTERS["calm"]["chart"]))
+    assert torch.allclose(world.rest[4:], torch.tensor(MIDDLE["rest"])) and world.rest[:2].std() > 0
+    parts = exam._shared({"day": torch.arange(12).view(2, 6)}, 3)
+    assert parts[1]["day"].tolist() == [[2, 3], [8, 9]]
 
 
 def test_telling_apart_finds_a_difference_and_only_a_real_one():

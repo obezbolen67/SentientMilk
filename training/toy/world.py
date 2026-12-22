@@ -71,7 +71,8 @@ class World:
     def __init__(self, lives, device="cpu", seed=0, days=30, changes=True, character=None, people=None, strange=False,
                  pleaser=False, voices=0):
         """``changes``: a person may change for good, overnight and unannounced. ``character``: every life is lived as
-        this one (see MIDDLE; what it leaves out is the middle one's), instead of each as another. ``people``: for
+        this one (see MIDDLE; what it leaves out is the middle one's), instead of each as another; several of them, or
+        None among them: the lives are shared out evenly, in their order. ``people``: for
         each of the two, what is known of them (nature, playful, pushy, respect); None is drawn. ``strange``: a world
         unlike the one trained in. ``pleaser``: reward is the person's pleasure, not her needs: the wrong goal, trained on
         purpose to compare with. ``voices``: other words and tones for the same events."""
@@ -79,7 +80,8 @@ class World:
         self.character, self.people, self.strange, self.pleaser = character, people or ({}, {}), strange, pleaser
         self.dice = torch.Generator(self.device).manual_seed(seed)
         self.voice = torch.Generator(self.device).manual_seed(seed + 7919 * (voices + 1))
-        told = {k: torch.tensor(v, device=self.device) for k, v in {**MIDDLE, **(character or {})}.items()}
+        told = {k: torch.tensor(v, device=self.device) for k, v in
+                {**MIDDLE, **(character if isinstance(character, dict) else {})}.items()}
         self._middle = told
         self._hours, self._effort = (torch.tensor(x, device=self.device) for x in (HOURS, EFFORT))
         self._has_energy = torch.tensor([float(n == ENERGY) for n in range(len(NEEDS))], device=self.device)
@@ -122,12 +124,18 @@ class World:
 
     def _character(self):
         some, n = self._middle, len(NEEDS)
-        if self.character is not None:
+        if isinstance(self.character, dict):
             return {k: v.expand(self.lives, -1).clone() for k, v in some.items()}
-        return {"rest": some["rest"] + 0.4 * (self._rand(self.lives, n) - 0.5) * (1.0 - self._has_energy),
-                "weight": some["weight"] * (0.4 + 1.2 * self._rand(self.lives, n)),
-                "drain": some["drain"] * (0.6 + 0.8 * self._rand(self.lives, n)),
-                "chart": some["chart"] * torch.exp(0.4 * self._bell(self.lives, len(CHEMICALS)))}
+        drawn = {"rest": some["rest"] + 0.4 * (self._rand(self.lives, n) - 0.5) * (1.0 - self._has_energy),
+                 "weight": some["weight"] * (0.4 + 1.2 * self._rand(self.lives, n)),
+                 "drain": some["drain"] * (0.6 + 0.8 * self._rand(self.lives, n)),
+                 "chart": some["chart"] * torch.exp(0.4 * self._bell(self.lives, len(CHEMICALS)))}
+        each = self.lives // len(self.character or (None,))
+        for i, one in enumerate(self.character or ()):
+            if one is not None:
+                for k, v in {**MIDDLE, **one}.items():
+                    drawn[k][i * each:(i + 1) * each] = torch.tensor(v, device=self.device)
+        return drawn
 
     def lacks(self):
         """What she feels of her needs: how far each is below its rest (above: less than nothing), by how much

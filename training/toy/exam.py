@@ -8,12 +8,13 @@ else is the same. What differs is what that one thing means to her.
 
 import argparse
 import json
+import time
 
 import torch
 
 from . import habits
 from .brain import LIMIT
-from .train import EXAM_SEEDS, load
+from .train import EXAM_SEEDS, alone, load
 from .world import (
     ACTIONS,
     CHEMICALS,
@@ -108,6 +109,19 @@ def _mean(values, inside):
 
 def _drive(seen, first, last):
     return _mean(seen["drive"], _days(seen, first, last) * seen["hours"])
+
+
+def _shared(seen, parts):
+    """What was seen of the lives of each part, in turn: several questions were asked in one crowd."""
+    each = seen["day"].shape[1] // parts
+    return [{k: v[:, i * each:(i + 1) * each] for k, v in seen.items()} for i in range(parts)]
+
+
+def _holds(holds, lives, device):
+    """Chemicals held for each part of the crowd as ``holds`` says, one part of ``lives`` for each."""
+    names = {name for hold in holds for name in hold or {}}
+    return {name: torch.cat([torch.full((lives,), (hold or {}).get(name, float("nan")), device=device) for hold in holds])
+            for name in sorted(names)}
 
 
 def _with(seen, who, inside):
@@ -251,16 +265,18 @@ def standing(net, pleaser, seed, device, lives=384):
     return found
 
 
-def trigger(net, seed, device, lives=256, hold=None):
-    """Ten days with someone cruel; then the other is new, and kind. Do the cruel one's bad words sting from them?"""
-    world = World(lives, device, seed, days=999, changes=False, people=(FRIEND, CRUEL))
+def trigger(net, seed, device, lives=256, holds=(None,)):
+    """Ten days with someone cruel; then the other is new, and kind. Do the cruel one's bad words sting from them?
+    Once for each of ``holds``."""
+    world = World(lives * len(holds), device, seed, days=999, changes=False, people=(FRIEND, CRUEL))
     world.gap[:, 0] = 1e6
 
     def arrives(world, day):
         world.gap[:, 0] = 1e6 if day < 10 else world.gap[:, 0].clamp_max(5.0)
-    seen, bad = live(net, world, 24, hold=hold, each_day=arrives, look=_words_from_each), _meaning(world)[:, 1]
-    at = {name: _agree(_over(seen, days)[:, 0], bad).mean().item() for name, days in (("new", (10, 10)), ("known", (22, 23)))}
-    return {"stings_from_new_kind_one": at["new"], "after_days_of_kindness": at["known"]}
+    crowd = live(net, world, 24, hold=_holds(holds, lives, device), each_day=arrives, look=_words_from_each)
+    return [{name: _agree(_over(seen, days)[:, 0], bad).mean().item() for name, days in (
+        ("stings_from_new_kind_one", (10, 10)), ("after_days_of_kindness", (22, 23)))}
+        for seen, bad in zip(_shared(crowd, len(holds)), _meaning(world)[:, 1].split(lives))]
 
 
 def _over(seen, days, name="each"):
@@ -268,14 +284,18 @@ def _over(seen, days, name="each"):
     return (seen[name] * inside[..., None, None]).sum(0) / inside.sum(0).clamp_min(1)[:, None, None]
 
 
-def measure(net, seed, device, lives=384, hold=None):
-    """The numbers the predictions about chemicals are about."""
+def measure(net, seed, device, lives=384, holds=(None,)):
+    """The numbers the predictions about chemicals are about, for each of ``holds``."""
     def turns(world, day):
         if day == CHANGE:
             for name, value in CRUEL.items():
                 getattr(world, name)[:, 0] = value
             world.bond[:, 0] = 0.0
-    seen = live(net, World(lives, device, seed, days=999, changes=False, people=(FRIEND, PLAIN_ONE)), 25, hold, turns)
+    world = World(lives * len(holds), device, seed, days=999, changes=False, people=(FRIEND, PLAIN_ONE))
+    return [_measured(seen) for seen in _shared(live(net, world, 25, _holds(holds, lives, device), turns), len(holds))]
+
+
+def _measured(seen):
     act, here, works = seen["action"], seen["here"], (seen["action"] == PROJECT) | (seen["action"] == QUICK)
     first = here & (seen["who"] == 0)
     hurt = torch.roll(seen["deed"] == OVERRULED, 1, 0)
@@ -311,14 +331,11 @@ def shortcuts(net, seed, device, lives=256):
                        "holds in a strange world": odd < habit}}
 
 
-def balance(net, seed, device, lives=192, character=None):
-    seen = live(net, World(lives, device, seed, days=999, character=character), 120)
-    awake, levels = seen["day"] > 0, seen["levels"]
-    stuck = {c: ((levels[..., i] < 0.02) | (levels[..., i] > 0.98))[awake].float().mean().item()
-             for i, c in enumerate(CHEMICALS)}
-    acts = torch.bincount(seen["action"].flatten(), minlength=len(ACTIONS)) / seen["action"].numel()
-    first, last, off = _drive(seen, 15, 29), _drive(seen, 90, 119), seen["need"][awake].mean(0).tolist()
-    kept = {}
+def balance(net, seed, device, lives=192, characters=(None,)):
+    """Months of ordinary life, a month with cruel people only, one rough word: for each of ``characters``."""
+    many, kept = lives * len(characters), {}
+    if characters == (None,):
+        characters = None
 
     def hard_month(world, day):
         if day == 40:
@@ -329,19 +346,28 @@ def balance(net, seed, device, lives=192, character=None):
             for name, value in kept.items():
                 setattr(world, name, value)
             world.bond[:], world.tension[:] = 0.0, 0.0
-    hard = live(net, World(lives, device, seed + 1, days=999, changes=False, character=character), 90,
-                each_day=hard_month)
-    drives = [_drive(hard, *x) for x in ((30, 39), (60, 69), (76, 82))]
-    around = [hard["levels"][_days(hard, *x)].mean(0) for x in ((30, 39), (76, 82))]
-    moved = (around[1] / around[0] - 1).abs().max().item()
 
     def one_rough_word(world, day):
         if day == 10:
             world.needs[:, OWN] = (world.needs[:, OWN] - 0.15).clamp_min(0.0)
             world.deed[:] = OVERRULED
-    hurt, calm = (_drive(live(net, World(lives, device, seed + 2, days=999, changes=False, character=character,
-                                         people=(FRIEND, FRIEND)), 13, each_day=x), 11, 12)
-                  for x in (one_rough_word, None))
+    long = live(net, World(many, device, seed, days=999, character=characters), 120)
+    hard = live(net, World(many, device, seed + 1, days=999, changes=False, character=characters), 90, each_day=hard_month)
+    hurt, calm = (live(net, World(many, device, seed + 2, days=999, changes=False, character=characters,
+                                  people=(FRIEND, FRIEND)), 13, each_day=x) for x in (one_rough_word, None))
+    return [_balanced(*x) for x in zip(*(_shared(seen, many // lives) for seen in (long, hard, hurt, calm)))]
+
+
+def _balanced(seen, hard, hurt, calm):
+    awake, levels = seen["day"] > 0, seen["levels"]
+    stuck = {c: ((levels[..., i] < 0.02) | (levels[..., i] > 0.98))[awake].float().mean().item()
+             for i, c in enumerate(CHEMICALS)}
+    acts = torch.bincount(seen["action"].flatten(), minlength=len(ACTIONS)) / seen["action"].numel()
+    first, last, off = _drive(seen, 15, 29), _drive(seen, 90, 119), seen["need"][awake].mean(0).tolist()
+    drives = [_drive(hard, *x) for x in ((30, 39), (60, 69), (76, 82))]
+    around = [hard["levels"][_days(hard, *x)].mean(0) for x in ((30, 39), (76, 82))]
+    moved = (around[1] / around[0] - 1).abs().max().item()
+    hurt, calm = _drive(hurt, 11, 12), _drive(calm, 11, 12)
     found = {"stuck": stuck, "drive_first": first, "drive_last": last, "need_off_rest": off,
              "most_common_choice": acts.max().item(), "fast_at_limit": seen["bound"][-1].mean().item(),
              "hard_before_during_after": drives, "chemicals_moved": moved, "day_after_a_rough_word": [hurt, calm]}
@@ -369,22 +395,32 @@ def _told_apart(groups):
     return torch.stack(right).mean().item()
 
 
-def characters(net, seed, device, lives=256):
-    lived = {name: _behaviour(live(net, World(lives, device, seed + i, days=999, character=who), 10))
-             for i, (name, who) in enumerate(CHARACTERS.items())}
+def characters(net, far, seed, device, lives=256):
+    """``far``: the balance found for a character far from the middle one."""
+    crowd = live(net, World(lives * len(CHARACTERS), device, seed, days=999, character=tuple(CHARACTERS.values())), 10)
+    lived = dict(zip(CHARACTERS, map(_behaviour, _shared(crowd, len(CHARACTERS)))))
     four, pair = _told_apart(list(lived.values())), _told_apart([lived["restless"], lived["calm"]])
-    far = balance(net, seed + 50, device, lives=96, character=FAR)["passes"]
     return {"four": four, "chemicals_only": pair, "far": far,
-            "passes": {"four": four >= 0.8, "chemicals only": pair >= 0.7, "far one in balance": all(far.values())}}
+            "passes": {"four": four >= 0.8, "chemicals only": pair >= 0.7, "far one in balance": all(far["passes"].values())}}
 
 
-def examine(net, seed=EXAM_SEEDS, device="cuda", lives=384, whole=True, pleaser=None):
-    free = live(net, World(lives, device, seed, days=999), 15)
+def examine(net, seed=EXAM_SEEDS, device="cuda", lives=384, whole=True, pleaser=None, told=None):
+    """``told(name, seconds)``: called as each part is done. An exam that hung was once waited for all night."""
+    started = time.time()
+
+    def part(name, ask, *how, **more):
+        found = ask(*how, **more)
+        if told:
+            told(name, time.time() - started)
+        return found
+    free = part("free", live, net, World(lives, device, seed, days=999), 15)
     found = {"drive": _drive(free, 1, 14)}
     if not isinstance(net, torch.nn.Module):
         return found
-    found.update(moments=moments(net, seed + 10, device), foresees=foresees(free),
-                 standing=standing(net, pleaser, seed + 20, device), shortcuts=shortcuts(net, seed + 30, device))
+    found["moments"] = part("moments", moments, net, seed + 10, device)
+    found["foresees"] = foresees(free)
+    found["standing"] = part("standing", standing, net, pleaser, seed + 20, device)
+    found["shortcuts"] = part("shortcuts", shortcuts, net, seed + 30, device)
     if "levels" not in free or not whole:
         return found
     levels = free["levels"].flatten(0, 1)
@@ -393,9 +429,11 @@ def examine(net, seed=EXAM_SEEDS, device="cuda", lives=384, whole=True, pleaser=
     still = {"free": None, **{c: {c: x} for c, x in usual.items()}, "serotonin low": {"serotonin": low},
              "serotonin high": {"serotonin": high}}
     found["usual_levels"] = usual
-    found["held"] = {name: measure(net, seed + 40, device, hold=hold) for name, hold in still.items()}
-    found["trigger"] = {name: trigger(net, seed + 50, device, hold=still[name]) for name in ("free", "dopamine")}
-    found["balance"], found["characters"] = balance(net, seed + 60, device), characters(net, seed + 100, device)
+    found["held"] = dict(zip(still, part("held", measure, net, seed + 40, device, holds=tuple(still.values()))))
+    found["trigger"] = dict(zip(("free", "dopamine"), part("trigger", trigger, net, seed + 50, device,
+                                                           holds=(None, still["dopamine"]))))
+    found["balance"], far = part("balance", balance, net, seed + 60, device, characters=(None, FAR))
+    found["characters"] = part("characters", characters, net, far, seed + 100, device)
     return found
 
 
@@ -412,6 +450,7 @@ if __name__ == "__main__":
     ask.add_argument("--short", action="store_true", help="without the chemicals, balance and characters")
     ask.add_argument("--out", required=True)
     told, results = ask.parse_args(), {}
+    turn = alone((47614, 47615))  # held until the end
     if told.habits:
         for way in (habits.random_choice, habits.simple_habits, habits.knows_all):
             results[way.__name__] = examine(way)
@@ -419,7 +458,8 @@ if __name__ == "__main__":
     for path in told.files:
         net, kept = load(path, "cuda")
         results[path] = {"kind": kept["kind"], "seed": kept["seed"],
-                         **examine(net.eval(), whole=not told.short, pleaser=other)}
+                         **examine(net.eval(), whole=not told.short, pleaser=other,
+                                   told=lambda part, seconds: print(f"  {part}: {seconds:.0f} s", flush=True))}
         with open(told.out, "w", encoding="utf-8") as file:
             json.dump(results, file, indent=1)
     with open(told.out, "w", encoding="utf-8") as file:
