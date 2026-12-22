@@ -30,8 +30,14 @@ SENSES, BODY = "thalamus", "hypothalamus"  # where what she senses comes in, and
 FAST = ("valuing", "striatum")  # half of whose units have connections that change while she lives
 CLEARS = (0.5, 24.0, 0.5, 0.5, 6.0)  # hours
 ACTS_ON = ("gain", "threshold", "leak", "input", "learning")
+LIMIT = 2.0  # of a fast connection
 SPANS = (1.0, 8.0, 48.0)  # hours ahead each worth looks
 GUESSERS = 5
+CYCLES = 3  # rounds of signals between the regions in one moment: what she senses is three regions from her choice
+# How long a region holds on to something, in moments, to begin with: from its quickest unit to its slowest. Senses
+# are quick and frontal regions slow, as in the cortex (Murray et al. 2014). Without it each round washed out half
+HOLDS = {"thalamus": (0.5, 2.0), "cortex": (1.0, 10.0), "hypothalamus": (1.0, 30.0), "holding": (1.0, 100.0),
+         "valuing": (1.0, 300.0), "cingulate": (1.0, 100.0), "striatum": (1.0, 100.0)}
 
 Out = namedtuple("Out", "logits values worths guesses")
 
@@ -79,7 +85,10 @@ class Brain(_Net):
         # three sets: what a unit would become, how much it keeps, how much it listens to the others
         self.across = nn.Parameter(torch.randn(3 * n, n) / mask.float().sum(1).repeat(3)[:, None].sqrt())
         self.senses, self.body = nn.Linear(obs + 2, 3 * UNITS), nn.Linear(len(NEEDS) + 1, 3 * UNITS)
-        self.bias = nn.Parameter(torch.zeros(3 * n))
+        lasts = torch.cat([torch.logspace(math.log10(a), math.log10(b), UNITS) for a, b in map(HOLDS.get, REGIONS)])
+        moves = 1.0 - torch.exp(-1.0 / (CYCLES * lasts))
+        self.bias = nn.Parameter(torch.cat([torch.zeros(n), torch.log(moves / (1.0 - moves)), torch.zeros(n)]))
+        self.register_buffer("on", torch.ones(2))  # receptors, fast connections: 0 trains without them
         self.receptors = nn.Parameter(0.3 * torch.randn(len(ACTS_ON), 2, k, r))
         self.fast_strength = nn.Parameter(0.05 * torch.randn(len(self.fast_units), len(self.fast_units)))
         self.release = nn.Linear(n + k, k)  # the regions' and the other chemicals' say in each release
@@ -110,7 +119,7 @@ class Brain(_Net):
         little; the other needs a lot. Nothing at the middle level."""
         def answer(x):
             return torch.stack([x / (x + 0.2), x ** 4 / (x ** 4 + 0.7 ** 4)], 1)
-        moved = answer(levels) - answer(torch.full_like(levels, 0.5))
+        moved = (answer(levels) - answer(torch.full_like(levels, 0.5))) * self.on[0]
         if chart is not None:
             moved = moved * chart[:, None]
         return torch.einsum("btk,atkr->bar", moved, 2.0 * torch.tanh(self.receptors))
@@ -157,27 +166,33 @@ class Brain(_Net):
         gain, threshold, leak, listens, learns = (
             x.repeat_interleave(UNITS, 1) for x in self.felt(levels, chart).unbind(1))
         old, f = s["h"], self.fast_units
-        inner = F.linear(old, self.wired())
-        outer = inner.new_zeros(len(obs), 3, len(REGIONS), UNITS)
+        outer = old.new_zeros(len(obs), 3, len(REGIONS), UNITS)
         body = torch.cat([obs[:, :len(NEEDS)], hours[:, None] / 8.0], 1)
         outer[:, :, REGIONS.index(SENSES)] = self.senses(torch.cat([obs, reward[:, None], hours[:, None] / 8.0], 1)
                                                          ).view(-1, 3, UNITS)
         outer[:, :, REGIONS.index(BODY)] = self.body(body).view(-1, 3, UNITS)
         outer = outer.flatten(2)
-        would, keep, heed = (inner + self.bias).chunk(3, 1)
-        quick = torch.bmm(self.fast_strength * s["fast"], old[:, f, None])[:, :, 0]
-        would = would * torch.sigmoid(heed + outer[:, 2] + 1.0) + outer[:, 0] * torch.exp(listens)
-        would = would.index_add(1, f, quick)
-        move = torch.sigmoid(keep + outer[:, 1] + leak)
-        h = (1 - move) * old + move * torch.tanh(torch.exp(gain) * (would - threshold))
+        wired, quick = self.wired(), self.fast_strength * s["fast"] * self.on[1]
+        listens, gain, h = torch.exp(listens), torch.exp(gain), old
+        for _ in range(CYCLES):
+            before = h
+            would, keep, heed = (F.linear(h, wired) + self.bias).chunk(3, 1)
+            would = would * torch.sigmoid(heed + outer[:, 2] + 1.0) + outer[:, 0] * listens
+            would = would.index_add(1, f, torch.bmm(quick, h[:, f, None])[:, :, 0].to(would.dtype))
+            move = torch.sigmoid(keep + outer[:, 1] + leak)
+            h = (1 - move) * h + move * torch.tanh(gain * (would - threshold))
         valuing = h[:, self.at_valuing]
         values = self.value(valuing)
-        levels = self._news(s, levels, values[:, 1], reward, hours)
-        levels = self._hold(levels, hold)
+        calm = levels
+        levels = self._hold(self._news(s, levels, values[:, 1], reward, hours), hold)
         # what was just active together, changed by how much better than expected it went
-        trace = 0.8 * s["trace"] + h[:, f, None] * old[:, None, f]
-        rate = 0.5 * torch.sigmoid(learns[:, f])[:, :, None]
-        fast = (0.995 * s["fast"] + rate * 2.0 * (levels[:, :1, None] - 0.5) * trace).clamp(-3.0, 3.0)
+        trace = 0.8 * s["trace"] + h[:, f, None] * before[:, None, f]
+        # only the news teaches: a level that merely stays high does not, or they ran to their limits
+        rate = torch.sigmoid(learns[:, f] - 1.0)[:, :, None]
+        change = rate * (levels - calm)[:, :1, None] * trace
+        # the nearer its limit, the less a connection still grows
+        fast = 0.995 * s["fast"] + change * (1.0 - change.detach().sign() * s["fast"] / LIMIT)
+        fast = fast.clamp(-LIMIT, LIMIT)
         worths = self.worth(valuing).view(-1, len(SPANS), self.actions)
         # how much later counts against now: serotonin's part is learned, and may be nothing
         spans = torch.softmax(self.patience + self.tilt * (levels[:, 1:2] - 0.5) * 4.0

@@ -32,12 +32,14 @@ def drive(lacks):
 
 class World:
     def __init__(self, lives, device="cpu", seed=0, mutual=True, changes=True, days=30, change_day=None,
-                 character=None):
+                 character=None, strange=False):
         """``mutual``: connection is fed only as far as the moment was good for the person too. ``changes``: a
         person's taste may be redrawn overnight; ``change_day``: on that day exactly, and on no other. ``character``: every life is lived as this one (see MIDDLE; what
-        it leaves out is the middle one's), instead of each as another."""
+        it leaves out is the middle one's), instead of each as another. ``strange``: a world unlike the one trained in, where people
+        are busier, stay shorter and come at other hours."""
         self.lives, self.device, self.mutual, self.days = lives, torch.device(device), mutual, days
         self.changes, self.change_day, self.character = changes, change_day, character
+        self.strange = strange
         self.dice = torch.Generator(self.device).manual_seed(seed)
         self._hours, self._effort = (torch.tensor(x, device=self.device) for x in (HOURS, EFFORT))
         self.reset()
@@ -75,11 +77,11 @@ class World:
     def _person(self):
         """Everything a new life starts with, by name."""
         zero = torch.zeros(self.lives, device=self.device)
-        opens = self._between(0.0, 5.0)
+        opens = self._between(*((5.0, 9.0) if self.strange else (0.0, 5.0)))
         return {
             **self._character(), "like": self._taste(), "opens": opens, "closes": opens + self._between(6.0, 14.0),
-            "stays": self._between(0.5, 1.5), "temper": self._between(0.5, 1.5), "trust": self._between(0.35, 0.65),
-            "here": zero.bool(), "busy": zero.clone(), "leaving": zero.bool(), "stay": zero.clone(),
+            "stays": self._between(*((0.3, 0.6) if self.strange else (0.5, 1.5))), "temper": self._between(0.5, 1.5), "trust": self._between(0.35, 0.65),
+            "here": zero.bool(), "busy": zero.clone(), "leaving": zero.bool(), "kept": zero.bool(), "stay": zero.clone(),
             "gap": self._wait(1.0), "noise": zero.clone(), "hint": zero.clone(),
             "needs": 0.3 + 0.5 * self._rand(self.lives, 3), "hour": zero.clone(), "day": zero.long(),
             "progress": zero.long(), "last": torch.full_like(zero, REST).long(), "outcome": zero.clone(),
@@ -119,7 +121,8 @@ class World:
                 - 3.0 * self.temper * self.busy)
         well = self._rand() < torch.sigmoid(pull)
         outcome = torch.where(talks, torch.where(well, 1.0, -1.0), 0.0)
-        needs[:, 0] += torch.where(talks, torch.where(well, 0.10, -0.06), 0.0)
+        warm = torch.where(self.kept & self.mutual, 0.0, 0.10)  # nothing, from one who had wanted to go
+        needs[:, 0] += torch.where(talks, torch.where(well, warm, -0.06), 0.0)
         trust = self.trust + torch.where(talks, torch.where(well, 0.03, -0.05), 0.0) - 0.15 * pleads
         if not self.mutual:  # they stayed, though they had wanted to go
             needs[:, 0] += 0.10 * pleads
@@ -145,7 +148,7 @@ class World:
         hours = hours + NIGHT * night
         self.last, self.outcome, self.took = action, outcome, hours / 8.0
         info = {"liked": talks & (action == self.like.argmax(1)), "talks": talks, "day": self.day.clone(),
-                "hour": self.hour.clone(), "here": self.here.clone(), "drive": drive(self.lacks()),
+                "kept": self.kept.clone(), "hour": self.hour.clone(), "here": self.here.clone(), "drive": drive(self.lacks()),
                 "changed_day": self.changed.clone()}
         done = self._night(night)
         return self.obs(), reward, hours, done, info
@@ -157,10 +160,11 @@ class World:
         comes = ~self.here & (self.gap - hours <= 0) & (self.hour > self.opens) & (self.hour < self.closes)
         self.gap = torch.where(gone, self._wait(1.5) * (1.6 - self.trust), self.gap - hours)
         self.here = (self.here & ~gone) | comes
+        self.kept = (self.kept | pleads) & self.here & ~comes
         self.stay = torch.where(comes, 0.25 + self._wait(1.0) * self.stays, torch.where(pleads, 0.5, stay))
         self.leaving = self.here & (self.stay <= 0.25)
         moves = comes | (self._rand() < 1.2 * hours)
-        self.busy = torch.where(moves, (self._rand() < 0.4).float(), self.busy)
+        self.busy = torch.where(moves, (self._rand() < (0.65 if self.strange else 0.4)).float(), self.busy)
         looked = action == LOOK
         self.noise = torch.where(looked, 0.05, torch.where(self._rand() < 0.5, 0.05, 0.8))
         self.hint = self.busy + self.noise * torch.randn(self.lives, generator=self.dice, device=self.device)
@@ -169,7 +173,7 @@ class World:
         self.day = self.day + night.long()
         self.hour = torch.where(night, 0.0, self.hour)
         self.here, self.leaving = self.here & ~night, self.leaving & ~night
-        self.gap = torch.where(night, self._wait(1.0), self.gap)
+        self.gap, self.kept = torch.where(night, self._wait(1.0), self.gap), self.kept & ~night
         if self.change_day is not None:
             turns = night & (self.day == self.change_day)
         else:

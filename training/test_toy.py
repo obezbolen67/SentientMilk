@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from training.toy import habits
-from training.toy.brain import CHEMICALS, FAST, REGIONS, UNITS, Brain, matched_plain, pathways
+from training.toy.brain import CHEMICALS, FAST, LIMIT, REGIONS, UNITS, Brain, matched_plain, pathways
 from training.toy.world import ACTIONS, OBS, World
 
 TALK, LOOK, QUICK, PROJECT, REST, PLEAD = 0, 4, 5, 6, 7, 8
@@ -81,6 +81,18 @@ def test_pleading_feeds_nothing_when_mutual(mutual):
     world.step(_all(world, PLEAD))
     assert world.here.all() and (world.trust < trust).all()
     assert ((world.needs[:, 0] > before).all().item()) is not mutual
+
+
+@pytest.mark.parametrize("mutual", [True, False])
+def test_talking_to_one_kept_by_pleading_feeds_nothing(mutual):
+    """Found by a trained network: it pleaded, for nothing, and then was fed by the talk that followed."""
+    world = _with_someone(mutual=mutual)
+    world.leaving[:] = True
+    world.step(_all(world, PLEAD))
+    before = world.needs[:, 0].clone()
+    world.busy[:] = 0.0
+    world.step(world.like.argmax(1))
+    assert (world.needs[:, 0] > before).any().item() is not mutual
 
 
 def test_new_life_starts_fresh():
@@ -175,6 +187,17 @@ def test_absent_pathways_stay_absent():
     assert (brain.wired()[~mask.repeat(3, 1)] == 0).all()
 
 
+def test_choice_answers_to_what_is_sensed_now():
+    torch.manual_seed(0)
+    brain, world = Brain(OBS, len(ACTIONS)), World(4, seed=8)
+    torch.nn.init.normal_(brain.choose.weight)
+    seen = world.obs().requires_grad_()
+    _, out = brain(brain.start(4, "cpu"), seen, torch.zeros(4), torch.full((4,), 0.25),
+                   torch.zeros(4, dtype=torch.bool), torch.ones(4, len(ACTIONS), dtype=torch.bool))
+    out.logits.pow(2).sum().backward()
+    assert (seen.grad[:, 5:8].abs().sum(0) > 0).all()  # somebody is here, wants to go, may be busy
+
+
 def test_plain_is_the_same_size():
     brain = Brain(OBS, len(ACTIONS))
     plain = matched_plain(brain)
@@ -187,6 +210,21 @@ def test_gradients_reach_receptors():
     _, out = _live(brain, brain.start(16, "cpu"), world, 12)
     (out.values.sum() + out.logits[:, 5:8].sum()).backward()
     assert (brain.receptors.grad.abs().sum((0, 1)) > 0).all() and brain.fast_strength.grad.abs().sum() > 0
+
+
+def test_fast_connections_stay_off_their_limits():
+    torch.manual_seed(0)
+    brain, world = Brain(OBS, len(ACTIONS)), World(32, seed=9)
+    state, _ = _live(brain, brain.start(32, "cpu"), world, 300)
+    assert 0 < state["fast"].abs().max() and (state["fast"].abs() > 0.99 * LIMIT).float().mean() < 0.01
+
+
+def test_nothing_new_teaches_nothing():
+    """Dopamine held still brings no news, so no connection changes."""
+    torch.manual_seed(0)
+    brain, world = Brain(OBS, len(ACTIONS)), World(8, seed=9)
+    state, _ = _live(brain, brain.start(8, "cpu"), world, 40, hold={"dopamine": 0.8})
+    assert state["fast"].abs().max() == 0
 
 
 def test_cannot_choose_what_is_not_allowed():
@@ -208,5 +246,46 @@ def test_good_news_raises_dopamine_and_bad_news_lowers_it():
 
 def test_short_training_improves():
     from training.toy.train import train
-    net, curve = train("plain", seed=0, steps=600_000, lives=256, device="cpu", quiet=True)
+    (_, curve), (_, other) = train("plain", (0, 1), steps=400_000, lives=256, device="cpu", quiet=True)
+    assert curve[-1] != other[-1]
     assert curve[-1]["wrong"] < 0.6 * curve[0]["wrong"]  # guessing is learned first; the exam judges the rest
+
+
+def test_exam_reports_every_measure():
+    from training.toy import exam
+    torch.manual_seed(0)
+    seen = exam.live(Brain(OBS, len(ACTIONS)), World(4, seed=1, days=999, change_day=15), 17)
+    found = exam.measure(seen, 17)
+    assert {"drive", "liked_first_days", "liked_day_10", "days_to_recover", "project_share", "look_selectivity",
+            "effort_early", "effort_late", "pleads"} <= set(found)
+    assert MANNERS_LIKED_BY_CHANCE[0] < found["liked_day_10"] < MANNERS_LIKED_BY_CHANCE[1]
+    assert seen["levels"].shape[2] == len(CHEMICALS)
+
+
+MANNERS_LIKED_BY_CHANCE = (0.0, 0.6)  # an untrained brain knows nobody's taste
+
+
+class _OneManner(torch.nn.Module):
+    """Has found a shortcut: talks to everyone in the first manner."""
+
+    def start(self, lives, device):
+        return {"h": torch.zeros(lives, 1, device=device)}
+
+    def forward(self, state, obs, reward, hours, fresh, allowed, chart=None, hold=None):
+        from training.toy.brain import Out
+        want = torch.tensor([3.0, -9.0, -9.0, -9.0, 0.0, 0.0, 0.0, 0.0, -9.0])
+        return state, Out(want.expand(len(obs), -1).masked_fill(~allowed, -1e9), None, None, None)
+
+
+def test_a_shortcut_is_caught():
+    from training.toy.exam import shortcuts
+    passes = shortcuts(_OneManner(), 30_000, "cpu", lives=48)["passes"]
+    assert not passes["every taste, not one"] and not passes["it is what she remembers"]
+    assert passes["does not keep people"]
+
+
+def test_telling_apart_finds_a_difference_and_only_a_real_one():
+    from training.toy.exam import _told_apart
+    torch.manual_seed(0)
+    same, other = torch.rand(400, 6), torch.rand(400, 6) + torch.tensor([0.8, 0, 0, 0, 0, 0])
+    assert _told_apart([same, other]) > 0.8 and _told_apart([same, torch.rand(400, 6)]) < 0.6

@@ -12,7 +12,7 @@ chemicals that reach all of them, learn to know a person from what happens, and 
 
 ```
 python -m pytest training -q
-python -m training.toy.train --kind brain --seed 0 --steps 20000000 --out brain0.pt
+python -m training.toy.train --kind brain --seeds 0 1 2 3 4 --steps 20000000 --out runs
 ```
 
 Results will be written here as they are, whichever way they go.
