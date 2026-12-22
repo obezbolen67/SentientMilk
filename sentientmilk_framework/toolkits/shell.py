@@ -47,9 +47,15 @@ def scripts_off(name: str) -> bool:
 def label(setting: str) -> str:
     """The shell as the model is told of it."""
     name = shell_name(setting)
+    notes = []
+    if name in ("powershell", "pwsh"):  # a log's 20:00 +0000 came out as 21:00 and was told as UTC (1 run of 4)
+        notes.append("its [datetime] silently turns a time that names its zone into this computer's time; "
+                     "[datetimeoffset] keeps it as written")
+    if scripts_off(name):
+        notes.append("it may not run script files here: a program that comes as a .ps1 and a .cmd, as npm and npx do, "
+                     "is called by its .cmd name, e.g. npm.cmd test")
     return {"powershell": "Windows PowerShell 5.1", "pwsh": "PowerShell 7", "cmd": "cmd.exe"}.get(name, name) + (
-        " (it may not run script files here: a program that comes as a .ps1 and a .cmd, as npm and npx do, is called "
-        "by its .cmd name, e.g. npm.cmd test)" if scripts_off(name) else "")
+        f" ({'; '.join(notes)})" if notes else "")
 
 
 def command_line(setting: str, command: str) -> list:

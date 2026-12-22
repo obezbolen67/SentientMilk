@@ -1,8 +1,11 @@
 """sight.py: lattices from things' boxes and from drawn lines, looks named once, slots as places, and what changed."""
+import itertools
+import random
 import time
 
 import drawn_screens as drawn
 import numpy
+import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from sentientmilk_framework import sight
@@ -34,6 +37,38 @@ def test_drawn_lattices_are_found_and_text_makes_none():
     assert [(g.rows, g.columns) for g in sight.ruled(drawn.tic_tac_toe())] == [(3, 3)]  # inner lines only
     assert sight.ruled(drawn.no_board()) == []
     assert sight.ruled(drawn.chess(), origin=(100, 10))[0].box == (160, 60, 672, 572)  # in the caller's pixels
+
+
+@pytest.mark.parametrize("size", [0.9, 1.15, 1.4])
+def test_a_board_is_found_whole_however_its_pieces_stand_over_its_lines(size):
+    dice = random.Random(3)
+    for _ in range(8):  # pieces bigger than their squares, with edges of their own along the lines
+        image = Image.new('RGB', (560, 560), (48, 46, 43))
+        draw = ImageDraw.Draw(image)
+        for row, column in itertools.product(range(8), repeat=2):
+            x, y = 24 + 64 * column, 24 + 64 * row
+            draw.rectangle((x, y, x + 63, y + 63), fill=(115, 149, 82) if (row + column) % 2 else (235, 236, 208))
+        for place in dice.sample(range(64), 24):
+            x, y = 56 + 64 * (place % 8), 56 + 64 * (place // 8)
+            shade, half = dice.choice([(30, 30, 30), (250, 250, 250)]), 32 * size
+            draw.polygon((x, y - half, x + half / 2, y + half, x - half / 2, y + half), fill=shade, outline=(20, 20, 20))
+        assert [(g.rows, g.columns, round(g.box[0]), round(g.box[3])) for g in sight.ruled(image)] == [(8, 8, 24, 536)]
+
+
+def test_cards_in_rows_are_no_lattice_and_boards_side_by_side_are_two():
+    cards, boards = Image.new('RGB', (700, 500), (240, 240, 240)), Image.new('RGB', (700, 300), (255, 255, 255))
+    draw = ImageDraw.Draw(cards)
+    for row, column in itertools.product(range(3), range(4)):
+        x, y = 20 + 160 * column, 20 + 150 * row
+        draw.rectangle((x, y, x + 143, y + 133), fill=(255, 255, 255), outline=(90, 90, 90))
+    assert sight.ruled(cards) == []
+    draw = ImageDraw.Draw(boards)
+    for left in (20, 360):
+        for index in range(8):
+            draw.line((left + 40 * index, 20, left + 40 * index, 220), fill=(60, 60, 60))
+        for index in range(6):
+            draw.line((left, 20 + 40 * index, left + 280, 20 + 40 * index), fill=(60, 60, 60))
+    assert sorted((g.rows, g.columns, round(g.box[0], -1)) for g in sight.ruled(boards)) == [(5, 7, 20), (5, 7, 360)]
 
 
 def test_the_same_look_has_one_name_on_every_square_and_in_every_reading():

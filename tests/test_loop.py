@@ -346,6 +346,15 @@ def test_an_empty_reply_goes_back_once_for_words_the_user_can_read(brain):
     assert brain.client.turn("cli", "main", "last", max_steps=1)["reply"] == ""
 
 
+def test_an_empty_message_is_told_of_once_not_as_a_missing_signals_line_too(brain):
+    signals = {"expression": {"options": ["smile"], "instructions": "Your face.", "default": "smile"}}
+    brain.client.declare_app("faces", name="Faces", toolkits=[], signals=signals)
+    brain.provider.replies += ["", '{"expression": "smile"}\nHi.']
+    assert brain.client.turn("faces", "main", "hello")["reply"] == "Hi."
+    notes = [note["text"] for note in brain.store.events("faces", "main", types=("note",))]
+    assert len(notes) == 1 and "empty" in notes[0]
+
+
 def test_an_empty_message_does_not_end_a_task(brain):
     """It thought "edit the three files", called nothing and said nothing: the task was reported as done."""
     brain.provider.replies += ["", tool_call("files_find", {"pattern": "*"}, "f"), "", "Three files."]

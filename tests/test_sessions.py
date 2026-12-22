@@ -93,7 +93,7 @@ def test_compact_sums_up_the_whole_session_now_and_reports_its_context(brain):
     brain.provider.usage = {**brain.provider.usage, "prompt_tokens": 5000}
     turn(brain, "milk", "My cat is called Biscuit", session="chat-1")
     turn(brain, "milk", "She likes tuna", session="chat-1")
-    brain.provider.replies = ["The user has a cat, Biscuit, who likes tuna."]
+    brain.provider.replies = [429, "The user has a cat, Biscuit, who likes tuna."]  # a busy provider is asked again
     result = brain.client.compact_session("milk", "chat-1")
     assert result["compacted"] and result["before"] == 5010 and result['after'] > 0
     assert brain.client.session("milk", "chat-1")["context"]["used"] == result["after"]

@@ -96,6 +96,7 @@ def site():
 def web(tmp_path_factory):
     patch = pytest.MonkeyPatch()
     patch.setattr(loop_module, "RETRIES", (0, 0, 0))
+    patch.setattr(loop_module, "LIMITED", (0, 0, 0))
     provider = FakeProvider().install(patch)
     home, work = tmp_path_factory.mktemp("home"), tmp_path_factory.mktemp("work")
     server, chrome = brain_with_chrome(home, tmp_path_factory.mktemp("chrome"), patch)

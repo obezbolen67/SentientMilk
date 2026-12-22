@@ -7,6 +7,7 @@ started but has no result is never repeated blindly unless the tool only reads.
 
 import concurrent.futures
 import difflib
+import itertools
 import json
 import logging
 import re
@@ -29,6 +30,7 @@ ACTIVE = ("queued", "working", "input_required")
 STOPPED_CALL = "Stopped: the user stopped you while this call ran. It may not have finished."
 STOP_GRACE = 0.5  # seconds a stopped run gives tools that noticed to end with what they have
 RETRIES = (2, 8, 30)  # seconds between attempts at a provider that is busy or down
+LIMITED = (30, 60, 60)  # and then, when it is up and only limits the rate: that passes, and a long task is worth it
 RETRIED = ("rate_limit", "server_error", "timeout", "network")
 SUMMARY_CHARS = 120  # a tool's line in a listing; tools_load shows all of it
 APP_TOOLS = "this app's own"  # how YOUR TOOLS names the app's actions
@@ -584,7 +586,7 @@ class Loop:
                 raise Stopped()
             feed(delta)
         compacted = False
-        for attempt in range(len(RETRIES) + 1):
+        while True:
             messages = self._messages(run, profile, system, toolset.schemas())
             try:
                 sent = transport.prepare_messages([{"role": "system", "content": system()}] + messages,
@@ -596,28 +598,37 @@ class Loop:
                 self.compact(run, profile, force=True)
                 compacted = True
                 continue
-            if stream:
-                stream.reset()
+
+            def ask():
+                if stream:
+                    stream.reset()
+                return provider.complete(sent, toolset.schemas(), on_text=on_text, stopped=stopped)
             try:
-                return self._unless_stopped(run["id"], provider.complete, sent, toolset.schemas(), on_text=on_text,
-                                            stopped=stopped)
+                return self._patiently(run, ask)
+            except BrainError as error:
+                if compacted or not (error.type == "payload_too_large" or error.http_status == 400
+                                     and "context" in (error.details or "").lower()):
+                    raise
+                self.compact(run, profile, force=True)
+                compacted = True
+
+    def _patiently(self, run: dict, ask: Callable):
+        """What the provider answers to ``ask``, asked again while it is busy or down for a moment."""
+        stopped = self.brain.runs.attention(run["id"]).stopped
+        for attempt in itertools.count():
+            try:
+                return self._unless_stopped(run["id"], ask)
             except Stopped:
                 raise
             except Exception as exc:
                 error = classify(exc)
-                too_long = error.type == "payload_too_large" or (
-                    error.http_status == 400 and "context" in (error.details or "").lower())
-                if too_long and not compacted:
-                    self.compact(run, profile, force=True)
-                    compacted = True
-                    continue
-                if error.type not in RETRIED or attempt == len(RETRIES):
+                waits = RETRIES + LIMITED if error.type == "rate_limit" else RETRIES
+                if error.type not in RETRIED or attempt >= len(waits):
                     raise error from exc
-                logger.warning("Provider problem (%s); retrying in %s s", error.type, RETRIES[attempt])
-                emit({"type": "retry", "error": error.as_dict(), "wait": RETRIES[attempt]})
-                if stopped.wait(RETRIES[attempt]):
+                logger.warning("Provider problem (%s); retrying in %s s", error.type, waits[attempt])
+                self.brain.runs.emitter(run["id"])({"type": "retry", "error": error.as_dict(), "wait": waits[attempt]})
+                if stopped.wait(waits[attempt]):
                     raise Stopped()
-        raise BrainError("payload_too_large", "The conversation does not fit even after compaction")
 
     def _context(self, run: dict, profile: dict, *, used=None, source='estimate',
                  input_tokens=None, output_tokens=None) -> dict:
@@ -691,10 +702,9 @@ class Loop:
             if len(transcript) > limit:
                 transcript = context.transcript_for_summary(older, previous, per_result=300)[-limit:]
             provider = brain.provider(profile["light_model"])
-            message, _ = self._unless_stopped(run["id"], provider.complete,
-                                              [{"role": "system", "content": context.COMPACT_PROMPT},
-                                               {"role": "user", "content": transcript}],
-                                              stopped=brain.runs.attention(run["id"]).stopped)
+            message, _ = self._patiently(run, lambda: provider.complete(
+                [{"role": "system", "content": context.COMPACT_PROMPT}, {"role": "user", "content": transcript}],
+                stopped=brain.runs.attention(run["id"]).stopped))
             content = message.get('content')
             summary = (content.strip() if isinstance(content, str) else '') or transcript[-8000:]
             summary = summary[:min(16000, profile['context_window'])]
@@ -770,7 +780,7 @@ class Loop:
         if profile["signals"] and run["kind"] == "turn":
             header, reply = signal_format.split(content, profile["signals"])
             values, problems = signal_format.check(header, profile["signals"])
-            if problems:
+            if problems and content.strip():  # an empty message is told of below, as that
                 self.brain.note(run["app"], run["session"], "About your last reply: " + " ".join(problems) +
                                 " Start every final reply with the signals JSON line.")
         else:

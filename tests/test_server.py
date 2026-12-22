@@ -131,6 +131,12 @@ def test_screenshots_are_sent_stored_small_and_switchable(brain):
 def test_provider_failures_become_errors_and_busy_providers_are_retried(brain):
     brain.provider.replies += [503, '{"expression": "arms_down/smile"}\nback']
     assert turn(brain, "milk", "hi")["reply"] == "back"
+    brain.provider.replies += [429] * 6 + ["back again"]  # one that only limits the rate is waited for longer
+    assert turn(brain, "milk", "hi")["reply"] == "back again"
+    brain.provider.replies += [503] * 4
+    with pytest.raises(BrainError) as caught:
+        brain.client.turn("milk", "main", "hi")
+    assert caught.value.type == "server_error"
     brain.provider.replies += [401]
     with pytest.raises(BrainError) as caught:
         brain.client.turn("milk", "main", "hi")

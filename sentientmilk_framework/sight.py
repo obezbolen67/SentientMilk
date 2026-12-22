@@ -18,6 +18,7 @@ and pixels), so both name, place, act on and report things alike.
 Boxes are (left, top, right, bottom) in the caller's pixels: a page's, or the screen's."""
 
 import difflib
+import itertools
 import re
 import time
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
@@ -182,6 +183,8 @@ def _steps(starts: Sequence[float], step: float, frame: Optional[Tuple[float, fl
 EDGE = 40  # sum of the channels' steps between neighbouring pixels that is an edge
 GAP = 8  # pixels a line may break for: where a line crosses it, antialiasing
 NEAR = 4  # pixels apart that edges are one line (the two sides of a thick line)
+HELD = 0.5  # share of a line that shows between the outer lines it crosses
+CROSSED = 0.8  # share of the points beside a lattice's crossings that its lines hold
 
 
 def ruled(image: Image.Image, origin: Tuple[float, float] = (0, 0)) -> List[Grid]:
@@ -196,12 +199,18 @@ def ruled(image: Image.Image, origin: Tuple[float, float] = (0, 0)) -> List[Grid
     down = numpy.abs(numpy.diff(rgb, axis=0)).sum(axis=2) > EDGE
     least = 3 * SIDE - 2 * GAP
     upright, level = _lines(across, least), _lines(down.T, least)
+    columns, rows = _families(upright), _families(level)
     found: List[Grid] = []
-    for xs, top, bottom in _families(upright):
-        for ys, left, right in _families(level):
-            grid = _cross(xs, (top, bottom), ys, (left, right))
-            if grid is not None and grid.rows >= 3 and grid.columns >= 3:
-                found.append(grid)
+    for (xs, top, bottom), (ys, left, right) in itertools.chain(
+            itertools.product(columns, rows), ((one, other) for one in columns for other in _held(down.T, one)),
+            ((other, one) for one in rows for other in _held(across, one))):
+        grid = _cross(xs, (top, bottom), ys, (left, right))
+        if grid is None or grid.rows < 3 or grid.columns < 3 or not _crossed(grid, across, down):
+            continue
+        xs = _grown(grid.xs, across, grid.ys, down.T)  # both ways' lines may be broken: this may be a part of it
+        grid = Grid(xs, _grown(grid.ys, down.T, xs, across))
+        if grid not in found:
+            found.append(grid)
     kept: List[Grid] = []
     for grid in sorted(found, key=lambda g: -g.rows * g.columns):  # a board, not its parts too (sudoku's boxes)
         if not any(_overlap(grid.box, other.box) for other in kept):
@@ -211,7 +220,8 @@ def ruled(image: Image.Image, origin: Tuple[float, float] = (0, 0)) -> List[Grid
 
 def _lines(edges: numpy.ndarray, least: int) -> List[Tuple[float, int, int]]:
     """Long straight runs down the columns of an edge map, breaks of GAP pixels joined: (column, first row, last
-    row + 1). Runs a few columns apart along the same rows are one line."""
+    row + 1). Runs a few columns apart along the same rows are one line, where its longest are: what stands beside
+    a line has short edges of its own there, and neither moves it nor makes it longer."""
     height, width = edges.shape
     closed = edges.copy()
     for shift in range(1, GAP + 1):  # an edge up to GAP pixels below keeps a run going
@@ -223,21 +233,62 @@ def _lines(edges: numpy.ndarray, least: int) -> List[Tuple[float, int, int]]:
     start_order, end_order = numpy.lexsort((starts[0], starts[1])), numpy.lexsort((ends[0], ends[1]))
     first, column, last = starts[0][start_order] + GAP, starts[1][start_order], ends[0][end_order]
     long = (last - first) >= least
-    runs = sorted(zip(column[long].tolist(), first[long].tolist(), last[long].tolist()))
-    lines: List[List[float]] = []  # sum of x, count, top, bottom, last x
+    runs = sorted(zip(column[long].tolist(), first[long].tolist(), last[long].tolist()),
+                  key=lambda run: (run[1] - run[2], run))  # the longest first
+    lines: List[List[float]] = []  # sum of x, count, top, bottom
+    near: Dict[int, List[List[float]]] = {}  # by the column of its longest run
     for x, top, bottom in runs:
-        joined = False
-        for line in reversed(lines):
-            if x - line[4] > NEAR:
-                break
-            if min(bottom, line[3]) - max(top, line[2]) > 0.5 * min(bottom - top, line[3] - line[2]):
-                line[0], line[1], line[4] = line[0] + x, line[1] + 1, x
-                line[2], line[3] = min(line[2], top), max(line[3], bottom)
-                joined = True
-                break
-        if not joined:
-            lines.append([x, 1, top, bottom, x])
+        line = next((line for by in range(x - NEAR, x + NEAR + 1) for line in near.get(by, ())
+                     if min(bottom, line[3]) - max(top, line[2]) > 0.5 * (bottom - top)), None)
+        if line is None:
+            lines.append([x, 1, top, bottom])
+            near.setdefault(x, []).append(lines[-1])
+        elif bottom - top > 0.5 * (line[3] - line[2]):
+            line[:] = line[0] + x, line[1] + 1, min(line[2], top), max(line[3], bottom)
     return [(line[0] / line[1] + 0.5, int(line[2]), int(line[3])) for line in lines]
+
+
+def _held(edges: numpy.ndarray, family: Tuple[List[float], int, int]) -> List[Tuple[List[float], int, int]]:
+    """The family that crosses this one, by how much of each line across it shows (``edges``: with those lines
+    upright): what stands over a line, as a piece bigger than its square, leaves bits of it too short to count."""
+    places, start, end = family
+    if len(places) < 3:
+        return []
+    first, last = int(places[0]), int(places[-1]) + 1
+    shown = numpy.nonzero(edges[first:last, max(0, start - NEAR):end + NEAR].mean(axis=0) >= HELD)[0]
+    lines = [group for group in numpy.split(shown, numpy.nonzero(numpy.diff(shown) > NEAR)[0] + 1) if len(group)]
+    return _families([(float(group.mean()) + max(0, start - NEAR) + 0.5, first, last) for group in lines])
+
+
+def _grown(places: Sequence[float], edges: numpy.ndarray, others: Sequence[float],
+           crossing: numpy.ndarray) -> Tuple[int, ...]:
+    """A lattice's lines one way (``edges``: with them upright) and those a step farther out that show across it
+    and that the ``others`` (``crossing``: with those upright) reach."""
+    places, step = list(places), (places[-1] - places[0]) / (len(places) - 1)
+    across = edges[int(others[0]):int(others[-1])]
+    for end, way in ((0, -1), (-1, 1)):
+        while True:
+            place = round(places[end] + way * step)
+            shown = across[:, max(0, place - NEAR):max(0, place + NEAR)].mean(axis=0)
+            if not len(shown) or shown.max() < HELD:
+                break
+            place = max(0, place - NEAR) + int(shown.argmax()) + 1
+            between = crossing[int(min(place, places[end])):int(max(place, places[end]))]
+            if numpy.mean([between[:, max(0, int(o) - NEAR):int(o) + NEAR].any(axis=1) for o in others]) < HELD:
+                break
+            places = [place] + places if way < 0 else places + [place]
+    return tuple(int(p) for p in places)
+
+
+def _crossed(grid: Grid, across: numpy.ndarray, down: numpy.ndarray) -> bool:
+    """Whether the lines go on through their crossings, as a lattice's do: the sides of cards with room between
+    them end there, and what only _edges makes up has none."""
+    def share(edges, places, others) -> float:  # of the points beside the crossings, those on a line
+        reach = int(max(4, min(GAP + 4, (others[1] - others[0]) / 4)))
+        beside = [int(o) + side * d for o in others[1:-1] for d in range(3, reach + 1) for side in (-1, 1)]
+        return float(numpy.mean([edges[beside, max(0, int(p) - NEAR):int(p) + NEAR].any(axis=1)
+                                 for p in places[1:-1]]))
+    return min(share(across, grid.xs, grid.ys), share(down.T, grid.ys, grid.xs)) >= CROSSED
 
 
 def _families(lines: Sequence[Tuple[float, int, int]]) -> List[Tuple[List[float], int, int]]:

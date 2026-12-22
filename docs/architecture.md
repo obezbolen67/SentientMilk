@@ -682,8 +682,10 @@ its corner, on its neighbour's edge) is said back with the slot across (`on its 
 r6c3: it may land on either`), and a drag says both ends (`from r7c5 of e180 to r5c5 of
 e180, on …`). Run 859 moved the pawn beside the bishop she meant from a corner taken as a
 point. `sight.py` is the same for MilkChan's computer use, where a lattice comes from drawn
-lines instead (`sight.ruled`: evenly spaced long lines crossed by another such family, outer
-lines broken by pieces drawn over them made up from the inner ones) and each slot holds a
+lines instead (`sight.ruled`: evenly spaced long lines crossed by another such family; where one
+family is whole, the other is told by how much of each line shows across it, since pieces drawn
+bigger than their squares, as on a scaled display, break lines anywhere: of 150 random chess
+positions 78 were found whole before that, all of them after) and each slot holds a
 look: the same picture has one name (`#3`) on every slot and in every reply, a glyph is read
 as its text (glyphs in a row two heights apart read in one go, a few of them repeated to make a
 row, since OCR reads no lone glyph and a digit just put in a puzzle comes alone; a row read as

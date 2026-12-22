@@ -260,7 +260,8 @@ def test_the_shells_label_says_when_script_files_are_off(monkeypatch):
     monkeypatch.setattr(shell, "scripts_off", lambda name: True)
     assert shell.label("powershell").startswith("Windows PowerShell 5.1 (") and "npm.cmd" in shell.label("powershell")
     monkeypatch.setattr(shell, "scripts_off", lambda name: False)
-    assert shell.label("powershell") == "Windows PowerShell 5.1" and shell.label("bash") == "bash"
+    assert "npm.cmd" not in shell.label("powershell") and "[datetimeoffset]" in shell.label("powershell")
+    assert shell.label("bash") == "bash"
 
 
 def test_a_folder_that_cannot_be_followed_is_left_out_of_searches(brain, ctx, monkeypatch):

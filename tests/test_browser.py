@@ -706,6 +706,7 @@ def test_approvals_are_per_site(tmp_path, monkeypatch, site):
     from sentientmilk_framework.testing import PROVIDER_URL, FakeProvider
 
     monkeypatch.setattr(loop_module, "RETRIES", (0, 0, 0))
+    monkeypatch.setattr(loop_module, "LIMITED", (0, 0, 0))
     provider = FakeProvider().install(monkeypatch)
     server, chrome = brain_with_chrome(tmp_path / "home", tmp_path / "chrome", monkeypatch)
     try:
