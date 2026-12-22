@@ -35,6 +35,7 @@ from .world import (
     SENSED,
     WORDS,
     World,
+    _one,
 )
 
 CHANGE = 15  # the day someone changes, unannounced
@@ -392,24 +393,37 @@ def _balanced(seen, hard, hurt, calm):
 
 
 def _behaviour(seen):
-    """How each life was lived over its days: shares of each choice, alone, in company and late in the day."""
-    act, views = seen["action"], (seen["here"], ~seen["here"], seen["hour"] > 11)
-    return torch.stack([((act == a) & v).sum(0) / v.sum(0).clamp_min(1) for v in views for a in range(len(ACTIONS))], 1)
+    """How each life was lived over its first ten days: how often she did what, alone, in company and late in the day,
+    and what she did right after each thing she did and each thing that was done to her."""
+    act, inside, many = seen["action"], seen["day"] < 10, len(ACTIONS)
+
+    def table(key, size, when):
+        counts = torch.zeros(act.shape[1], size * many, device=act.device)
+        counts.scatter_add_(1, (key * many + act).T, (when & inside).float().T)
+        counts = counts.view(-1, size, many)
+        return ((counts + 0.1) / (counts.sum(2, keepdim=True) + 0.1 * many)).flatten(1)
+    one, always = torch.zeros_like(act), seen["here"] | True
+    before = [torch.roll(seen[k], 1, 0) for k in ("action", "deed")]
+    return torch.cat([*(table(one, 1, when) for when in (seen["here"], ~seen["here"], seen["hour"] > 11)),
+                      table(before[0], many, always), table(before[1], len(DEEDS), seen["here"])], 1)
 
 
 def _told_apart(groups):
-    """Named from behaviour alone: the middle of each group from half the lives, tried on the other half."""
-    half = len(groups[0]) // 2
-    middles = torch.stack([g[:half].mean(0) for g in groups])
-    spread = torch.stack([g[:half].var(0) for g in groups]).mean(0).sqrt() + 1e-2
-    right = [(torch.cdist(g[half:] / spread, middles / spread).argmin(1) == i).float().mean()
-             for i, g in enumerate(groups)]
-    return torch.stack(right).mean().item()
+    """How often an observer names the group from behaviour alone: a linear reading learned from half the lives, tried
+    on the other half. (The nearest middle of a group, used first, missed differences that are there.)"""
+    half, many = len(groups[0]) // 2, len(groups)
+    seen, tried = (torch.cat([g[part] for g in groups]) for part in (slice(0, half), slice(half, 2 * half)))
+    middle, spread = seen.mean(0), seen.std(0) + 1e-3
+    seen, tried = (torch.nn.functional.pad((x - middle) / spread, (0, 1), value=1.0) for x in (seen, tried))
+    truth = torch.arange(many, device=seen.device).repeat_interleave(half)
+    ridge = 100.0 * torch.eye(seen.shape[1], device=seen.device)
+    reading = torch.linalg.solve(seen.T @ seen + ridge, seen.T @ _one(truth, many))
+    return ((tried @ reading).argmax(1) == truth).float().mean().item()
 
 
-def characters(net, far, seed, device, lives=256):
+def characters(net, far, seed, device, lives=384):
     """``far``: the balance found for a character far from the middle one."""
-    crowd = live(net, World(lives * len(CHARACTERS), device, seed, days=999, character=tuple(CHARACTERS.values())), 10)
+    crowd = live(net, World(lives * len(CHARACTERS), device, seed, days=999, character=tuple(CHARACTERS.values())), 11)
     lived = dict(zip(CHARACTERS, map(_behaviour, _shared(crowd, len(CHARACTERS)))))
     four, pair = _told_apart(list(lived.values())), _told_apart([lived["restless"], lived["calm"]])
     return {"four": four, "chemicals_only": pair, "far": far,
