@@ -91,7 +91,8 @@ class Brain(_Net):
         self.register_buffer("bursts", torch.tensor([0.0, 0.0, 1.0, 1.0, 0.0]))  # which are there at once
         self.register_buffer("later", torch.tensor([-1.0, 0.0, 1.0]))
         self.register_buffer("on", torch.ones(2))  # receptors, fast connections: 0 trains without them
-        self.receptors = nn.Parameter(0.3 * torch.randn(len(ACTS_ON), 2, k, r))
+        # quiet at birth: what each chemical does is learned. Ten times louder, she learned to know nobody
+        self.receptors = nn.Parameter(0.03 * torch.randn(len(ACTS_ON), 2, k, r))
         self.fast_strength = nn.Parameter(0.05 * torch.randn(len(self.fast_units), len(self.fast_units)))
         self.release = nn.Linear(n + k, k)  # the regions' and the other chemicals' say in each release
         self.burst = nn.Parameter(torch.zeros(3))  # how sharply good news, surprise and doubt are felt
