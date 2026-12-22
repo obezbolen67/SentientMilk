@@ -8,8 +8,9 @@ from . import ToolContext, ToolError, Toolkit, tool
 
 GUIDE = ("When the user tells you how to work in this chat (what to do or avoid, what to use, how to answer), or "
          "you settle something you must keep to here, save it with memory_save right away: it stays in THIS "
-         "SESSION'S MEMORY through compaction, where the conversation alone may not. Nothing goes from one chat to "
-         "another by itself: when an earlier one matters here, find it with sessions_search.")
+         "SESSION'S MEMORY through compaction, where the conversation alone may not. It holds in this chat only, also "
+         "what the user wants everywhere: then tell them so, and that what goes for every chat belongs in your "
+         "persona, which they set in SentientMilk's panel under Apps.")
 
 
 def _need(**values):
