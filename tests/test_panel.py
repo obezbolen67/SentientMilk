@@ -46,7 +46,9 @@ def test_the_panel_shows_the_brain_and_saves_the_provider(brain):
         assert panel.query_one("#p-pixels", Input).value == "1600"  # thousand pixels: what the model sees
         panel.query_one("#p-pixels", Input).value = "0"
         await until(pilot, lambda: panel.claude.get("models"))  # Claude Code's own list, asked off the UI thread
-        assert panel.query_one("#p-super-model", Select).value == "opus"  # the default: its newest Opus, high
+        assert panel.query_one("#p-super-model", Select).value == "default"  # the one Claude Code recommends
+        assert [v for _, v in panel.query_one("#p-super-model", Select)._options] == [
+            "default", "opus", "sonnet", "haiku", ""]
         panel.query_one("#p-super-model", Select).value = "sonnet"
         panel.query_one("#p-super-effort", Select).value = "max"
         await press(pilot, panel, "p-save")

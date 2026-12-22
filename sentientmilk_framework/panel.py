@@ -41,9 +41,9 @@ from textual.widgets import (
 )
 
 from . import __version__, autostart
-from .claudecode import EFFORT_NAMES
+from .claudecode import effort_name
 from .client import BrainClient, connect, start_command
-from .config import DEFAULT_BASE_URL, DEFAULT_MODEL, SHELLS
+from .config import DEFAULT_BASE_URL, DEFAULT_MODEL, DEFAULTS, SHELLS
 from .exceptions import BrainError
 from .thinking import THINKING_MODES
 
@@ -51,6 +51,10 @@ OK, WARN, BAD, MUTED, ACCENT = "#7bd88f", "#f2c35b", "#ff6b7a", "#8b8fa3", "#b3a
 PROVIDERS = (("An API service: the key, URL and model below", "api"),
              ("Claude Code: Claude on your own Claude plan", "claude_code"))
 OFF = ("Off: no super agents", "")
+SAME = ("The same model", "")
+CLAUDE_CHOICES = {"#p-claude-model": "claude_model", "#p-claude-light": "claude_light_model",  # what Claude Code offers
+                  "#p-claude-effort": "claude_effort", "#p-super-model": "super_model", "#p-super-effort": "super_effort"}
+EMPTY = {"#p-super-model": OFF, "#p-claude-light": SAME}
 
 
 def claude_line(claude: dict) -> str:
@@ -76,9 +80,9 @@ def super_line(status: dict, claude: dict) -> str:
     if not status["model"]:
         return f"[{MUTED}]off: apps have no super agents[/]"
     effort, starts = status["effort"], status.get("starts_with", status["effort"])
-    head = escape(status["label"]) + (f" · {EFFORT_NAMES[starts]} effort" if starts else "")
+    head = escape(status["label"]) + (f" · {effort_name(starts)} effort" if starts else "")
     if starts and starts != effort:
-        head += f" [{MUTED}](the most it takes of {EFFORT_NAMES[effort]})[/]"
+        head += f" [{MUTED}](the most it takes of {effort_name(effort)})[/]"
     if not claude:
         return head
     ready = claude["command"] and not claude["error"]
@@ -90,6 +94,12 @@ def model_options(claude: dict, *chosen: str) -> List[Tuple[str, str]]:
     options = [(m["label"] + (f" · {m['about']}" if m["about"] and m["value"] != "default" else ""), m["value"])
                for m in (claude or {}).get("models", [])]
     return options + [(value, value) for value in chosen if value and value not in {v for _, v in options}]
+
+
+def effort_options(claude: dict, chosen: str) -> List[Tuple[str, str]]:
+    """Claude Code's efforts for a Select, and a chosen one it does not have."""
+    efforts = list((claude or {}).get("efforts", []))
+    return [(effort_name(e), e) for e in efforts + [chosen] * (chosen not in efforts)]
 
 
 THEME = Theme(name="sentientmilk", primary=ACCENT, secondary="#7fd1c7", accent="#ffd59e", foreground="#e9e6f2",
@@ -469,13 +479,14 @@ class Panel(App):
                         yield Input(placeholder="found by itself (default) · or the path of claude",
                                     id="p-claude-command")
                         yield FlatButton("Check again", id="p-claude-refresh")
+                        yield FlatButton("Update", id="p-claude-update")
                 with Grid(classes="form", id="claude-models"):
                     yield Label("Model")
-                    yield Select([("Default", "default")], allow_blank=False, id="p-claude-model")
+                    yield Select(model_options({}, DEFAULTS["claude_model"]), allow_blank=False, id="p-claude-model")
                     yield Label("Model for helpers")
-                    yield Select([("Haiku", "haiku")], allow_blank=False, id="p-claude-light")
+                    yield Select([SAME], allow_blank=False, id="p-claude-light")
                     yield Label("Thinking effort")
-                    yield Select([(name, effort) for effort, name in EFFORT_NAMES.items()], allow_blank=False,
+                    yield Select(effort_options({}, DEFAULTS["claude_effort"]), allow_blank=False,
                                  id="p-claude-effort")
             with Vertical(classes="card", id="service-card"):
                 with Grid(classes="form"):
@@ -516,9 +527,9 @@ class Panel(App):
                              "(above). Off: her own agents do it.", classes="hint")
                 with Grid(classes="form"):
                     yield Label("Super model")
-                    yield Select([("Opus", "opus"), OFF], allow_blank=False, id="p-super-model")
+                    yield Select([OFF], allow_blank=False, id="p-super-model")
                     yield Label("Thinking effort")
-                    yield Select([(name, effort) for effort, name in EFFORT_NAMES.items()], allow_blank=False,
+                    yield Select(effort_options({}, DEFAULTS["super_effort"]), allow_blank=False,
                                  id="p-super-effort")
                 yield Static(id="p-super-status")
             with Horizontal(classes="buttons"):
@@ -816,8 +827,8 @@ class Panel(App):
             provider = [
                 ("Service", claude_line(self.claude)),
                 ("Model", escape(self.model_label(settings["claude_model"]))
-                 + f" · {EFFORT_NAMES[settings['claude_effort']]} effort"),
-                ("Helpers", escape(self.model_label(settings["claude_light_model"]))),
+                 + f" · {effort_name(settings['claude_effort'])} effort"),
+                ("Helpers", escape(self.model_label(settings["claude_light_model"] or settings["claude_model"]))),
             ]
         else:
             provider = [
@@ -883,19 +894,18 @@ class Panel(App):
         self.main.query_one("#p-budget", Input).value = str(settings["request_budget"] // 1024)
         self.main.query_one("#p-provider", Select).value = settings["provider"]
         self.main.query_one("#p-claude-command", Input).value = settings["claude_command"]
-        self.main.query_one("#p-claude-effort", Select).value = settings["claude_effort"]
-        self.main.query_one("#p-super-effort", Select).value = settings["super_effort"]
-        for field, key in (("#p-claude-model", "claude_model"), ("#p-claude-light", "claude_light_model"),
-                           ("#p-super-model", "super_model")):
+        for field, key in CLAUDE_CHOICES.items():
             self.choose(field, settings[key])
         self.show_kind(settings["provider"])
         self.show_claude(self.claude)
         self.load_claude()
 
     def choose(self, field: str, value: str) -> None:
-        """A model select set to ``value``, with Claude Code's models (and ``value``, if it lists no such one)."""
+        """A model or effort select set to ``value``, with what Claude Code offers (and ``value``, if it lists no
+        such one)."""
         select = self.main.query_one(field, Select)
-        select.set_options(model_options(self.claude, value) + ([OFF] if field == "#p-super-model" else []))
+        select.set_options(effort_options(self.claude, value) if field.endswith("-effort") else
+                           model_options(self.claude, value) + [EMPTY[f] for f in EMPTY if f == field])
         select.value = value
         select._watch_value(value)  # Textual 8 keeps the old option's words when the value stays the same
 
@@ -925,12 +935,24 @@ class Panel(App):
             return
         self.call_from_thread(self.show_claude, claude, refresh)
 
+    @work(thread=True, exclusive=True, group="claude")
+    def update_claude(self) -> None:
+        """Claude Code's own update: its newer version knows the newer models."""
+        try:
+            claude = self.client.update_claude_code() if self.client else None
+        except BrainError as exc:
+            self.call_from_thread(self.notify, f"{exc.message}. {exc.details or ''}", severity="error")
+            return
+        if claude:
+            self.call_from_thread(self.show_claude, claude)
+            self.call_from_thread(self.notify, claude["update"] or f"Claude Code {claude['version']}")
+
     def show_claude(self, claude: dict, told: bool = False) -> None:
         if not self.is_running:  # Claude Code answered as the panel closed
             return
         if claude.get("models") != self.claude.get("models"):  # the choices change, the chosen ones stay
             self.claude = claude
-            for field in ("#p-claude-model", "#p-claude-light", "#p-super-model"):
+            for field in CLAUDE_CHOICES:
                 self.choose(field, self.main.query_one(field, Select).value)
         self.claude = claude
         where = f"\n[{MUTED}]{escape(claude['command'])}[/]" if claude.get("command") else ""
@@ -1410,6 +1432,9 @@ class Panel(App):
         elif button == "p-claude-refresh":
             self.notify("Asking Claude Code…")
             self.load_claude(refresh=True)
+        elif button == "p-claude-update":
+            self.notify("Updating Claude Code: this can take a minute…")
+            self.update_claude()
         elif button == "p-models":
             self.list_models(self.main.query_one("#p-base-url", Input).value.strip(),
                              self.main.query_one("#p-key", Input).value.strip())

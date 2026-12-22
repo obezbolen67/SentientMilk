@@ -304,8 +304,8 @@ holds the tools.
   model's name). Only the engine differs:
   - Each run is one Claude Code process in headless mode (`claude -p`, stream-json both
     ways, `claudecode.Process`). It runs on the panel's **super model** (`super_model`, Claude
-    Code's name for it, default `opus`: its newest Opus; empty: no super agents) at its
-    **thinking effort** (`super_effort`: low, medium, high, xhigh or max; default high, or the
+    Code's name for it, `default`: the one it recommends; empty: no super agents) at its
+    **thinking effort** (`super_effort`, one of Claude Code's; default high, or the
     most the model takes). Model names and efforts come from Claude Code itself (11.1).
     `claude_command` says where `claude` is when it is not found on `PATH` or in
     `~/.local/bin`. Its prompt and the user's memory go in a file
@@ -1262,7 +1262,7 @@ calls `complete()` for one message at a time.
     until now. The first message is a record of what came before, followed by what is new.
     Claude Code's own context management never decides: the loop's log stays the truth.
 - **Helper calls** without tools (titles, compaction) are one process each, with
-  no session kept, on `claude_light_model`.
+  no session kept, on `claude_light_model` (empty: the same model).
 - **Isolation.** Every process gets `--safe-mode --restricted --tools "" --strict-mcp-config
   --disable-slash-commands`, and her prompt goes in a file (`--system-prompt-file`). None of the
   user's CLAUDE.md, settings, hooks, plugins, skills or MCP servers reach her, and Claude Code's
@@ -1273,8 +1273,12 @@ calls `complete()` for one message at a time.
   whether it is signed in (`claudecode.py`). That answer is kept for 10 minutes, or 10 seconds
   when it is a failure (the user may be signing in right now). It is asked again when Claude Code
   changed on disk, and learned from every process it starts.
-  - `claude_model` (default `default`), `claude_light_model` (`haiku`) and `claude_effort`
-    (`medium`) use its names. A model gets the nearest effort it takes, or none.
+  - `claude_model` (default `default`), `claude_light_model` (empty: the same) and `claude_effort`
+    (`medium`) use its names. A model gets the nearest effort it takes, or none. No model or effort
+    is written into SentientMilk.
+  - Claude Code knows the models of its own version, and updates itself only where the user opens
+    it: started from here alone, its list grows old. `POST /claude_code/update` (the panel's
+    **Update**) runs `claude update` and asks it again.
   - An app's own `model` names an API service's model, so on Claude Code it is not used.
 - **Errors in Claude Code's words.** Its assistant `error` (`authentication_failed`,
   `billing_error`, `rate_limit`...) becomes `claude_code` with what to do, or `plan_limit` with

@@ -73,7 +73,7 @@ def test_a_super_agent_writes_with_the_users_approval_and_reports_to_the_lead(br
     assert done["status"] == "completed" and done["result"]["reply"] == "Wrote out.txt."
     assert (brain.work / "out.txt").read_text() == "made"
     args = claude.started()[0]["args"]
-    assert args[args.index("--model") + 1] == "opus" and args[args.index("--effort") + 1] == "high"
+    assert args[args.index("--model") + 1] == "default" and args[args.index("--effort") + 1] == "high"
     assert "--restricted" in args and "--permission-prompt-tool" in args
     appended = claude.started()[0]["appended"]  # in a file: Windows ends a command line at 32k characters
     assert "## THE CHAT'S MEMORY" in appended  # the chat's rules hold for it
@@ -227,6 +227,19 @@ def test_without_claude_code_a_super_agent_is_refused_with_why(brain, monkeypatc
         brain.brain.agents.start({"app": "cli", "session": "main", "id": 0, "options": {}}, "x", "Do.",
                                  super_agent=True)
     assert brain.brain.profile("cli", "main")["super"] == ""
+
+
+def test_an_update_of_claude_code_brings_its_new_models_and_efforts(brain, claude, monkeypatch, tmp_path):
+    with pytest.raises(BrainError, match="could not be updated") as refused:
+        brain.client.update_claude_code()
+    assert "No permission" in refused.value.details
+    monkeypatch.setenv("FAKE_UPDATED", str(tmp_path / "updated"))
+    assert "saga" not in {m["value"] for m in brain.client.claude_code(refresh=True)["models"]}
+    told = brain.client.update_claude_code()
+    assert told["update"].startswith("Successfully updated") and told["efforts"][-1] == "ultra"
+    status = brain.client.update_config(super_model="saga", super_effort="ultra")["super"]
+    assert (status["label"], status["starts_with"]) == ("Saga 1", "ultra")
+    assert brain.client.update_config(super_model="opus")["super"]["starts_with"] == "max"
 
 
 def test_every_effort_can_be_set_and_nothing_else(brain, claude):

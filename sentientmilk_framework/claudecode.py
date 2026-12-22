@@ -24,7 +24,6 @@ from collections import deque
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from .config import EFFORTS
 from .exceptions import BrainError
 from .toolkits.shell import kill_tree
 
@@ -35,9 +34,7 @@ FAILED_AGE = 10  # seconds "not signed in" and the like are kept: the user may b
 LOOK_AGE = 60  # seconds where claude is stays known
 PROBE_TIMEOUT = 20.0
 STDERR_LINES = 30
-# Claude Code gives its efforts' names only: how the panel says them
-EFFORT_NAMES = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"}
-assert set(EFFORT_NAMES) == set(EFFORTS)
+UPDATE_TIMEOUT = 600.0  # its update downloads a few hundred MB
 # what an assistant message's ``error`` says went wrong -> (type, message, details); the loop retries
 # server_error, and apps show a claude_code error's own words
 ERRORS = {
@@ -60,12 +57,16 @@ def child_env(extra: Optional[dict] = None) -> dict:
     return {**env, **(extra or {})}
 
 
+def effort_name(effort: str) -> str:
+    """An effort as the panel says it: "xhigh" is "Extra high"."""
+    return f"Extra {effort[1:]}" if effort.startswith("x") else effort.capitalize()
+
+
 def _model(entry: dict) -> dict:
     return {"value": str(entry.get("value", "")), "model": str(entry.get("resolvedModel") or entry.get("value", "")),
             "label": str(entry.get("displayName") or entry.get("value", "")),
             "about": str(entry.get("description") or ""),
-            "efforts": [e for e in entry.get("supportedEffortLevels") or [] if e in EFFORTS]
-            if entry.get("supportsEffort") else []}
+            "efforts": list(entry.get("supportedEffortLevels") or []) if entry.get("supportsEffort") else []}
 
 
 def failure(kind: str, text: str = "", limit: Optional[dict] = None) -> BrainError:
@@ -246,7 +247,26 @@ class ClaudeCode:
 
     def status(self, refresh: bool = False) -> dict:
         """For the panel and apps (what it said about itself, without the bookkeeping)."""
-        return {key: value for key, value in self.info(refresh).items() if key != "stamp"}
+        info = self.info(refresh)
+        return {**{key: value for key, value in info.items() if key != "stamp"}, "efforts": self.efforts()}
+
+    def update(self) -> dict:
+        """Claude Code updated by its own ``claude update``, then asked anew (as ``status``, with what the update
+        said in ``update``). It updates itself only where the user opens it, and it knows the models of its version:
+        started from here alone, its list would grow old."""
+        argv = self.argv()
+        if not argv:
+            raise self.problem()
+        try:
+            done = subprocess.run(argv + ["update"], env=child_env(), stdin=subprocess.DEVNULL, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=UPDATE_TIMEOUT,
+                                  creationflags=_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise BrainError("claude_code", "Claude Code could not be updated", str(exc))
+        said = (done.stdout + done.stderr).strip()
+        if done.returncode:
+            raise BrainError("claude_code", "Claude Code could not be updated", said[-600:])
+        return {**self.status(refresh=True), "update": said.splitlines()[-1] if said else ""}
 
     # ============== Models ==============
 
@@ -282,13 +302,32 @@ class ClaudeCode:
         return self.windows.get(entry["model"] if entry else value)
 
     def label(self, value: str) -> str:
-        """How Claude Code names a model: "Opus 5.5", "Default (Opus 5.5)"; one it does not list, as given."""
+        """How Claude Code names a model: "Opus 5.5", also for "default" where that is the one it recommends; one it
+        does not list, as given."""
         entry = self.model(value)
-        return entry["label"] if entry else value
+        if entry is None:
+            return value
+        return next((m["label"] for m in self.models() if m["model"] == entry["model"] and m["value"] != "default"),
+                    entry["label"])
+
+    def efforts(self) -> List[str]:
+        """Every effort one of its models takes, from the least to the most (each model lists its own so)."""
+        scale: List[str] = []
+        for levels in sorted((m["efforts"] for m in self.models()), key=len, reverse=True):
+            scale += [level for level in levels if level not in scale]
+        return scale
+
+    def check_efforts(self, changes: dict) -> None:
+        """Refuse an effort that Claude Code does not have (without it nothing is known, so anything goes)."""
+        efforts = self.efforts() if {"claude_effort", "super_effort"} & set(changes) else []
+        for key in ("claude_effort", "super_effort"):
+            if efforts and key in changes and changes[key] not in efforts:
+                raise ValueError(f"{key} must be one of: {', '.join(efforts)}")
 
     def effort(self, value: str, wanted: str) -> Optional[str]:
         """The effort to start a model with: ``wanted`` where it takes it, else the nearest lower one it takes
-        (Opus 4.6 has no xhigh); None for a model without efforts. A model it does not list gets ``wanted``."""
+        (Opus 4.6 has no xhigh); None (its own) for a model without efforts or a ``wanted`` that is gone from Claude
+        Code. A model it does not list gets ``wanted``."""
         entry = self.model(value)
         if entry is None:
             return wanted
@@ -297,7 +336,10 @@ class ClaudeCode:
             return None
         if wanted in levels:
             return wanted
-        lower = [e for e in EFFORTS[:EFFORTS.index(wanted)] if e in levels]
+        scale = self.efforts()
+        if wanted not in scale:
+            return None
+        lower = [e for e in scale[:scale.index(wanted)] if e in levels]
         return lower[-1] if lower else levels[0]
 
     # ============== Running ==============

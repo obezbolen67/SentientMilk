@@ -111,6 +111,7 @@ def test_a_conversation_that_cannot_go_on_starts_from_a_record_of_it(brain, clau
 
 
 def test_her_helpers_are_one_off_calls_on_the_helper_model(brain, claude):
+    brain.client.update_config(claude_light_model="haiku")
     turn(brain, "cli", "name this chat")
     once = wait_for(claude.once)
     args = once[0]["args"]

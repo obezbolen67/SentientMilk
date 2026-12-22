@@ -39,13 +39,14 @@ DEFAULTS = {
     "task_workers": 2,
     "rules": {"allow": [], "ask": [], "deny": []},
     "disabled_toolkits": [],
-    # The user's own Claude Code (claudecode.py): models are its names ("default", "opus", "haiku") or full ids
+    # The user's own Claude Code (claudecode.py): its models and efforts are those it names itself ("default": the
+    # one it recommends)
     "claude_command": "",  # empty: claude, found on PATH or where its installer puts it
     "claude_model": "default",  # when she thinks with Claude Code
-    "claude_light_model": "haiku",  # her helpers' (titles, compaction, notes, reviewers) on Claude Code
+    "claude_light_model": "",  # her helpers' (titles, compaction) on Claude Code; empty: the same model
     "claude_effort": "medium",  # the nearest one a model takes, if it takes any
     # Super agents (superagent.py): Claude, through the user's own Claude Code, for code and hard thinking.
-    "super_model": "opus",  # empty: no super agents
+    "super_model": "default",  # empty: no super agents
     "super_effort": "high",
     "browser_command": "",  # the user's Chrome she opens (browser.py); empty: Chrome, else Edge, where installed
     "browser_extension_port": 48217,  # where the user's Chrome connects, through the extension (0: any free port)
@@ -58,7 +59,6 @@ MIN_BUDGET, MAX_BUDGET = 128 * 1024, 16 * 1024 * 1024
 MIN_PIXELS = 65_536  # 256 x 256
 SHELLS = ("", "powershell", "pwsh", "bash", "sh", "cmd")
 RULE_KINDS = ("allow", "ask", "deny")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")  # Claude Code's --effort
 PROVIDERS = ("api", "claude_code")
 
 
@@ -103,11 +103,9 @@ def validate_setting(key, value):
         raise ValueError(f"shell must be one of: {', '.join(s or '(empty)' for s in SHELLS)}")
     elif key == "rules":
         value = validate_rules(value)
-    elif key in ("super_effort", "claude_effort") and value not in EFFORTS:
-        raise ValueError(f"{key} must be one of: {', '.join(EFFORTS)}")
     elif key == "provider" and value not in PROVIDERS:
         raise ValueError(f"provider must be one of: {', '.join(PROVIDERS)}")
-    elif key in ("claude_model", "claude_light_model"):
+    elif key in ("claude_model", "claude_effort", "super_effort"):
         value = value.strip() or DEFAULTS[key]
     elif key == "disabled_toolkits" and not all(isinstance(item, str) for item in value):
         raise ValueError("disabled_toolkits must be a list of toolkit names")
@@ -143,7 +141,8 @@ class BrainConfig:
         values["model"] = values["model"] or DEFAULT_MODEL
         values["light_model"] = values["light_model"] or values["model"]
         if values["provider"] == "claude_code":  # her models are Claude Code's, and Claude sees pictures
-            values.update(model=values["claude_model"], light_model=values["claude_light_model"], vision=True)
+            values.update(model=values["claude_model"], vision=True,
+                          light_model=values["claude_light_model"] or values["claude_model"])
         return values
 
     def public(self) -> dict:

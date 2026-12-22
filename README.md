@@ -363,9 +363,10 @@ sends them as they are), `request_budget` (bytes per request, 8 MiB), `stream`, 
 `task_workers` (2), `rules`, `disabled_toolkits`, `browser_command` (the user's Chrome she opens when it is not running;
 empty: Chrome, else Edge, where their installers put them), `browser_extension_port` (48217: where the
 user's Chrome connects through the extension). Claude Code: `claude_command` (empty: found on
-`PATH` or in `~/.local/bin`), `claude_model` (`default`), `claude_light_model` (`haiku`), `claude_effort`
-(`medium`), `super_model` (`opus`; empty: no super agents), `super_effort` (`high`); models are Claude Code's
-names or full ids.
+`PATH` or in `~/.local/bin`), `claude_model` (`default`: the one it recommends), `claude_light_model` (empty: the same
+model), `claude_effort` (`medium`), `super_model` (`default`; empty: no super agents), `super_effort` (`high`); models
+and efforts are the ones Claude Code itself names. It knows the models of its version: the panel's **Update** runs its
+own `claude update`.
 
 ## Development
 

@@ -14,6 +14,13 @@ import sys
 import time
 
 args = sys.argv[1:]
+UPDATED = os.environ.get("FAKE_UPDATED")  # a file: there once "claude update" ran, and a newer model with it
+if args == ["update"]:
+    if not UPDATED:
+        sys.exit("No permission to update")
+    open(UPDATED, "w").close()
+    print("Current version: 9.9.9\nSuccessfully updated from 9.9.9 to version 9.9.10")
+    sys.exit()
 LOG = os.environ.get("FAKE_LOG")
 MODELS = [
     {"value": "default", "resolvedModel": "claude-opus-9", "displayName": "Default (recommended)",
@@ -26,6 +33,9 @@ MODELS = [
     {"value": "haiku", "resolvedModel": "claude-haiku-9", "displayName": "Haiku 9", "description": "Fastest",
      "supportsEffort": False},
 ]
+if UPDATED and os.path.exists(UPDATED):  # an effort nobody had heard of, too
+    MODELS.append({"value": "saga", "resolvedModel": "claude-saga-1", "displayName": "Saga 1", "description": "New",
+                   "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max", "ultra"]})
 SIGNED_OUT = bool(os.environ.get("FAKE_SIGNED_OUT"))
 ACCOUNT = {"tokenSource": "none", "apiKeySource": "none"} if SIGNED_OUT else {
     "email": "user@example.com", "organization": "Example", "subscriptionType": "Claude Max", "apiProvider": "firstParty"}

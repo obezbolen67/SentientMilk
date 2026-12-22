@@ -139,6 +139,10 @@ class BrainClient:
         ``refresh``: asked now, not as kept."""
         return self._call("GET", "/claude_code" + ("?refresh=1" if refresh else ""))
 
+    def update_claude_code(self) -> dict:
+        """Claude Code updated by its own command, then as ``claude_code``; ``update`` is what the update said."""
+        return self._call("POST", "/claude_code/update", timeout=900)
+
     def models(self, base_url: Optional[str] = None, api_key: Optional[str] = None) -> List[str]:
         payload = {key: value for key, value in (("base_url", base_url), ("api_key", api_key)) if value}
         return self._call("POST", "/models", payload)["models"]
