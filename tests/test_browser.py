@@ -315,12 +315,10 @@ def test_words_screen_readers_skip_are_read_when_they_show(web, site):
 def test_wordless_things_are_seen_by_what_the_page_calls_them(web, site):
     ctx = context(web)
     page = kit.browser_open.func(ctx, site + "/board")
-    # a board, its pieces with their places, and its slots: its pieces stand on a lattice
-    board = re.search(r'^scene (e\d+) "Board" @20,20 300x300 · slots 3x3 of 100x100, r1c1 its top left: a target '
-                      r'"(e\d+) r3c5" is a slot\'s middle, empty or not$', page, re.M)
-    assert board and board[1] == board[2]
-    assert re.search(r'^  picture e\d+ "red-piece.svg" \.piece\.red\.cell-1 @20,20 100x100 in r1c1$', page, re.M)
-    assert re.search(r'^  picture e\d+ "blue-piece.svg" \.piece\.blue\.cell-9 @220,220 100x100 in r3c3$', page, re.M)
+    # a board and its pieces, each with its middle and size
+    assert re.search(r'^scene e\d+ "Board" @170,170 300x300$', page, re.M)
+    assert re.search(r'^  picture e\d+ "red-piece.svg" \.piece\.red\.cell-1 @70,70 100x100$', page, re.M)
+    assert re.search(r'^  picture e\d+ "blue-piece.svg" \.piece\.blue\.cell-9 @270,270 100x100$', page, re.M)
     assert "Your move, red." in page  # its speech, which screen readers skip
     assert re.search(r'^button e\d+ "gear--sm.svg"$', page, re.M)  # an icon's file is its only name
     assert re.search(r'^button e\d+ "Save"$', page, re.M) and "" not in page  # an icon font's glyph is no word
@@ -340,13 +338,12 @@ def test_points_are_page_pixels_and_an_act_says_what_moved(web, site):
     red, board = ids(page, '"red-piece.svg"'), ids(page, '"Board"')
     moved = kit.browser_act.func(ctx, [{"action": "click", "target": red},  # no picture first: page pixels
                                        {"action": "click", "target": "170,170"}])
-    assert f'2. click 170,170: at scene {board} "Board" (r2c2 of {board})' in moved  # what is there, its slot
-    assert re.search(r'^- +picture e\d+ "red-piece.svg" \.piece\.red\.cell-1 @20,20 100x100 in r1c1$', moved, re.M)
-    assert re.search(r'^\+ +picture e\d+ "red-piece.svg" \.piece\.red\.cell-5 @120,120 100x100 in r2c2$', moved, re.M)
+    assert f'2. click 170,170: at scene {board} "Board"' in moved  # what is there
+    assert re.search(r'^- +picture e\d+ "red-piece.svg" \.piece\.red\.cell-1 @70,70 100x100$', moved, re.M)
+    assert re.search(r'^\+ +picture e\d+ "red-piece.svg" \.piece\.red\.cell-5 @170,170 100x100$', moved, re.M)
     waited = kit.browser_act.func(ctx, [{"action": "wait", "target": board, "amount": 5}])
     assert re.search(rf"1\. wait {board} \(scene \"Board\"\): {board} changed after [01]\.\d s", waited)
-    assert re.search(r'^\+ +picture e\d+ "blue-piece.svg" \.piece\.blue\.cell-8 @120,220 100x100 in r3c2$', waited,
-                     re.M)
+    assert re.search(r'^\+ +picture e\d+ "blue-piece.svg" \.piece\.blue\.cell-8 @170,270 100x100$', waited, re.M)
     assert "Your move." in waited
     missed = kit.browser_act.func(ctx, [{"action": "wait", "target": board, "amount": 1}])
     assert f"{board} did not change in 1 s." in missed
@@ -361,7 +358,7 @@ def test_a_change_only_in_pixels_is_said_with_where(web, site):
     found = re.search(r"No words changed, but its picture did at @(\d+),(\d+) (\d+)x(\d+) \(canvas e\d+\)", result)
     assert found, result
     x, y, width, height = map(int, found.groups())
-    assert x <= 80 and y <= 80 and x + width >= 120 and y + height >= 120 and width <= 96 and height <= 96
+    assert abs(x - 100) <= 28 and abs(y - 100) <= 28 and 40 <= width <= 96 and 40 <= height <= 96
     assert "picture=true on an act brings one" in result  # a drawing is seen only in a picture
     shown = web.brain.browser.act(ctx, [{"action": "click", "target": "300,200"}], picture=True)
     assert "No words changed, but its picture did" in shown.text and "picture=true on an act" not in shown.text
@@ -383,20 +380,15 @@ def test_things_made_anew_are_one_line(web, site):
     assert re.search(r"Made anew, the same but for their ids: e\d+\.", result) and "Terms" not in result
 
 
-def test_a_slot_is_a_target_and_a_drag_says_both_ends(web, site):
+def test_an_empty_place_is_a_point_and_a_drag_says_both_ends(web, site):
     ctx = context(web)
     page = kit.browser_open.func(ctx, site + "/board")
     red, board = ids(page, '"red-piece.svg"'), ids(page, '"Board"')
-    moved = kit.browser_act.func(ctx, [{"action": "click", "target": red},
-                                       {"action": "click", "target": f"{board} r3c1"}])  # an empty slot
-    assert f'2. click {board} r3c1: at r3c1 of {board}, on scene {board} "Board"' in moved
-    assert re.search(r'^\+ +picture e\d+ "red-piece.svg" \.piece\.red\.cell-7 @20,220 100x100 in r3c1$', moved, re.M)
-    edge = kit.browser_act.func(ctx, [{"action": "click", "target": "120,170"}])  # on the line between two
-    assert f"(r2c2 of {board}, on its border with r2c1: it may land on either" in edge
-    dragged = kit.browser_act.func(ctx, [{"action": "drag", "target": red, "to": f"{board} r1c2"}])
-    assert re.search(rf'1\. drag {red} \(.*\): from r3c1 of {board} to r1c2 of {board}, on scene {board} "Board"', dragged)
-    wrong = kit.browser_act.func(ctx, [{"action": "click", "target": f"{board} r4c1"}])
-    assert f"{board} has slots r1c1 to r3c3." in wrong
+    moved = kit.browser_act.func(ctx, [{"action": "click", "target": red}, {"action": "click", "target": "70,270"}])
+    assert f'2. click 70,270: at scene {board} "Board"' in moved
+    assert re.search(r'^\+ +picture e\d+ "red-piece.svg" \.piece\.red\.cell-7 @70,270 100x100$', moved, re.M)
+    dragged = kit.browser_act.func(ctx, [{"action": "drag", "target": "70,270", "to": "170,70"}])
+    assert re.search(rf'1\. drag 70,270: from picture {red} "red-piece.svg".* to scene {board} "Board"', dragged), dragged
 
 
 def test_an_act_can_end_with_a_picture_in_page_pixels(web, site):
@@ -555,7 +547,7 @@ def test_frames_of_the_site_are_read_and_another_site_s_are_named(web, site):
 def test_what_has_no_id_is_pointed_at_in_page_pixels(web, site):
     ctx = context(web)
     page = kit.browser_open.func(ctx, site + "/canvas")
-    assert re.search(r"^canvas e\d+ @0,0 400x300 \(a picture shows it\)$", page, re.M)
+    assert re.search(r"^canvas e\d+ @200,150 400x300 \(a picture shows it\)$", page, re.M)
     seen = kit.browser_view.func(ctx, picture=True)  # its pixels are the page's
     assert len(seen.images) == 1 and "page pixels" in seen.text
     result = kit.browser_act.func(ctx, [{"action": "click", "target": "100,50"}])

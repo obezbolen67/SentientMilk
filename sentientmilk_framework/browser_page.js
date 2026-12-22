@@ -100,14 +100,9 @@
     return node.childNodes;
   }
 
-  function edges(el) {  // [left, top, right, bottom] in the tab's window now, in page pixels
+  function box(el) {  // where it is in the tab's window now, in page pixels: its middle (a point that hits it), its size
     const r = el.getBoundingClientRect(), [ox, oy] = frameOffset(el);
-    const x = origin[0] + ox + r.left, y = origin[1] + oy + r.top;
-    return [x, y, x + r.width, y + r.height];
-  }
-  function box(el) {  // where it is in the tab's window now, in page pixels
-    const r = el.getBoundingClientRect(), [ox, oy] = frameOffset(el);
-    return `@${Math.round(origin[0] + ox + r.left)},${Math.round(origin[1] + oy + r.top)} ` +
+    return `@${Math.round(origin[0] + ox + r.left + r.width / 2)},${Math.round(origin[1] + oy + r.top + r.height / 2)} ` +
       `${Math.round(r.width)}x${Math.round(r.height)}`;
   }
   function fileOf(url, el) {  // a picture's file name: what the page itself calls it
@@ -320,7 +315,6 @@
 
   function build(root, options) {
     const lines = [], labels = {}, full = !!options.full;
-    const layouts = [];  // each scene's box and its things': browser.py finds the slots of one laid out evenly
     let line = null;
     const flush = () => {
       if (line && line.parts.some(p => typeof p !== 'string' || p.trim())) lines.push(line);
@@ -421,7 +415,6 @@
         const what = `${name ? quote(name) + ' ' : ''}${(tag.includes('-') ? tag : '') + classWords(el)}`.trim();
         labels[id] = 'scene' + (what ? ' ' + what : '');
         head(`scene e${id}${what ? ' ' + what : ''} ${box(el)}`, depth);
-        layouts.push({id, box: edges(el), things: things.map(t => [idOf(t), ...edges(t)])});
         const among = new Set(things);
         let listed = 0, more = 0;
         for (const child of children(el)) {
@@ -538,7 +531,7 @@
       }
       out = kept;
     }
-    return {lines: out, labels, layouts};
+    return {lines: out, labels};
   }
 
   function frameOffset(el) {
@@ -610,7 +603,7 @@
         text += `${text ? '\n' : ''}(This view misses most of the page's ${all} characters of words: browser_read ` +
           'reads them, and a picture shows the page.)';
       const doc = document.documentElement;
-      return {text, labels: built.labels, layouts: built.layouts,
+      return {text, labels: built.labels,
               next, title: document.title, url: location.href,
               scroll: [Math.round(scrollY), Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0),
                        innerHeight, innerWidth]};
@@ -668,7 +661,7 @@
       return {label: hit && hit !== document.documentElement ? short(hit) : '', next};
     },
     element: id => get(id),
-    sight(seen) {  // draws what she was given over the page (ids and their boxes, a scene's slots), or none (null);
+    sight(seen) {  // draws what she was given over the page (ids and their boxes), or none (null);
       // in a closed shadow root that takes no pointer, out of her views and of what she is told changed
       if (!seen) { if (sight) sight.remove(); sight = sightRoot = null; return; }
       if (!sight) {
@@ -691,14 +684,6 @@
         parts.push(`<div style="position:absolute;left:${r.left + dx}px;top:${Math.max(0, r.top + dy - 14)}px;` +
           'font:600 11px/14px system-ui;color:#fff;background:rgba(160,20,40,.9);padding:0 3px;' +
           `border-radius:3px;white-space:nowrap">e${id}</div>`);
-      }
-      for (const grid of seen.grids || []) {
-        const [left, right, top, bottom] = [grid.xs[0], grid.xs.at(-1), grid.ys[0], grid.ys.at(-1)];
-        for (const x of grid.xs) parts.push(place(x, top, 0, bottom - top, 'border-left:2px dashed rgba(40,120,255,.9)'));
-        for (const y of grid.ys) parts.push(place(left, y, right - left, 0, 'border-top:2px dashed rgba(40,120,255,.9)'));
-        grid.ys.slice(0, -1).forEach((y, row) => grid.xs.slice(0, -1).forEach((x, column) => parts.push(
-          `<div style="position:absolute;left:${x + dx + 2}px;top:${y + dy + 1}px;font:600 10px/12px system-ui;` +
-          `color:rgba(20,80,200,.95)">r${row + 1}c${column + 1}</div>`)));
       }
       shadow.innerHTML = parts.join('');
       sightRoot.replaceChildren(shadow);

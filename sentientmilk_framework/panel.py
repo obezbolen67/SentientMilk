@@ -200,7 +200,7 @@ class Confirm(ModalScreen[bool]):
 
 class BrowserDebug(ModalScreen[None]):
     """Her browser's debug switches, each saved as it is flipped: "See what she sees" draws what each view gives
-    her over the page (ids and their boxes, a scene's slots), out of her own pictures."""
+    her over the page (ids and their boxes), out of her own pictures."""
 
     BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
 
@@ -215,7 +215,7 @@ class BrowserDebug(ModalScreen[None]):
                 yield Label("See what she sees")
                 yield Switch(value=self.see, id="d-see")
             yield Static(f"[{MUTED}]Draws what her views give her over the pages she works in: each id with its "
-                         "box, and the slots of a board or grid. She never sees it: it is left out of her pictures. "
+                         "box. She never sees it: it is left out of her pictures. "
                          "It shows from her next look.[/]", classes="subtitle")
             with Horizontal(classes="buttons"):
                 yield FlatButton("Close", id="close")
