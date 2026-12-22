@@ -50,19 +50,33 @@ def exchanges(library, held):
 
 
 def train(library, without=(), rounds=1500, device="cuda", seed=0):
+    """Keeps the reader as it was when it judged best an eighth of the storylines that it does not learn from: with
+    few storylines a longer training only made it too sure."""
     torch.manual_seed(seed)
-    told, facts = exchanges(library, False)
+    aside = ~library["held"] & (((~library["held"]).cumsum(0) + 3) % 8 == 0)
+    told, facts = exchanges({**library, "held": library["held"] | aside}, False)
+    check = [x.to(device) for x in exchanges({**library, "held": ~aside}, False)[0]]
+    truth, best, kept = exchanges({**library, "held": ~aside}, False)[1].to(device), float("inf"), None
     told, facts = [x.to(device) for x in told], facts.to(device)
     net = Reader(library["text"].shape[1], without=without).to(device)
     learner = torch.optim.AdamW(net.parameters(), lr=1e-3, weight_decay=0.05)
     slower = torch.optim.lr_scheduler.OneCycleLR(learner, 3e-3, total_steps=rounds)
-    for _ in range(rounds):
+    for turn in range(rounds):
         some = torch.randint(len(facts), (512,), device=device)
         loss = F.binary_cross_entropy_with_logits(net(*(x[some] for x in told)), facts[some])
         learner.zero_grad()
         loss.backward()
         learner.step()
         slower.step()
+        if turn % 25 == 24:
+            with torch.no_grad():
+                off = F.binary_cross_entropy_with_logits(net.eval()(*check), truth).item()
+            net.train()
+            if off < best:
+                best, kept = off, {k: v.clone() for k, v in net.state_dict().items()}
+            elif turn > rounds // 3 and off > 1.1 * best:
+                break
+    net.load_state_dict(kept)
     return net.eval()
 
 

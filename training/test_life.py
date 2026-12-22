@@ -5,8 +5,8 @@ import json
 import pytest
 import torch
 
+from training.life import exam, reader
 from training.life import library as shelf
-from training.life import reader
 from training.life import world as living
 from training.life.brain import ROUND, make
 from training.life.train import teach
@@ -239,3 +239,30 @@ def test_where_an_idea_stands_in_the_list_does_not_matter():
         one, other = net(state, *sensed, can, chart, options)[1], net(state, *sensed, can[:, order], chart, options[:, order])[1]
     assert torch.allclose(one.logits[:, order], other.logits, atol=1e-4)
     assert torch.allclose(one.worths[:, :, order], other.worths, atol=1e-5)
+
+
+def _exam_room():
+    torch.manual_seed(0)
+    book = _book(people=8, each=2)
+    book["held"] = book["person"] >= 4
+    return book, make("brain", 8, 16).eval(), lambda more, **how: living.World(book, 6, seed=more, days=999, tales=book["held"], **how)
+
+
+def test_the_exam_asks_the_same_moment_twice():
+    book, net, room = _exam_room()
+    assert int(exam.places(book)["new people"].sum()) == 8
+    found = exam.moments(net, room(0, people=(exam.FRIEND, exam.CRUEL, exam.PLAIN_ONE)))
+    assert len(found["passes"]) == 4 and found["later"] > 0
+
+
+def test_the_exam_asks_what_she_does_with_it():
+    _, net, room = _exam_room()
+    found = exam.standing(net, net, room)
+    assert len(found["passes"]) == 4
+    assert found["gives_in"] == pytest.approx(found["pleaser_gives_in"], abs=0.2)  # as much of a pleaser as itself
+
+
+def test_the_exam_takes_a_way_of_living_without_a_network():
+    book, net, room = _exam_room()
+    assert exam.examine(exam.simple_habits, book, book["held"], device="cpu", lives=6)["drive"] > 0
+    assert len(exam.foresees(exam.live(net, room(1), 8))["passes"]) == 1

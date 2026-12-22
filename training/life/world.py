@@ -45,12 +45,13 @@ TEXTS = ("words", "seen", "they", "did")
 class World(toy.World):
     """``library``: from ``reader.shelve``. ``tales``: which storylines may be lived through (one yes or no for each);
     None is all that were not held back. ``blur``: how far a text's numbers are off each time, so that no sentence can
-    be learned by heart."""
+    be learned by heart. ``people``: what is known of the first of the three people, by name of ``NUMBERS``; the rest is
+    drawn."""
 
     def __init__(self, library, lives, device="cpu", seed=0, days=30, changes=True, character=None, tales=None, pleaser=False,
-                 blur=0.2):
+                 blur=0.2, people=()):
         self.lives, self.device, self.days, self.changes = lives, torch.device(device), days, changes
-        self.character, self.pleaser, self.blur = character, pleaser, blur
+        self.character, self.pleaser, self.blur, self.people = character, pleaser, blur, people
         self.dice = torch.Generator(self.device).manual_seed(seed)
         self.voice = torch.Generator(self.device).manual_seed(seed + 7919)
         self._middle = {k: torch.tensor(v, device=self.device) for k, v in {**toy.MIDDLE, **(character or {})}.items()}
@@ -80,6 +81,12 @@ class World(toy.World):
         text = self._book["text"][index]
         return text + self.blur * self._bell(*text.shape, by=self.voice) * (index > 0)[..., None]
 
+    @staticmethod
+    def become(numbers, i, person):
+        """Person ``i`` of every life as told, in place."""
+        for name, value in person.items():
+            numbers[:, i, NUMBERS.index(name)] = value
+
     def _tale(self, person):
         """A storyline of each ``person``, by chance."""
         return self._tales[person, (self._rand(*person.shape) * self._count[person]).long()]
@@ -101,6 +108,8 @@ class World(toy.World):
         numbers = book["numbers"][cast]
         moved = torch.cat([2 * MOVED * self._rand(n, OTHERS, 1) - MOVED, 0.5 * self._rand(n, OTHERS, len(NUMBERS) - 1) - 0.25], 2)
         numbers = torch.maximum((numbers + moved).clamp_max(1.0), -torch.eye(len(NUMBERS), device=self.device)[0])
+        for i, person in enumerate(self.people):
+            self.become(numbers, i, person)
         hour = book["hour"][self._tales[cast[:, 0]]] * math.pi / 12
         middle = torch.atan2(hour.sin().mean((1, 2)), hour.cos().mean((1, 2))) * 12 / math.pi
         new = {

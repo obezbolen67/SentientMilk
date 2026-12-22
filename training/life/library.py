@@ -73,7 +73,7 @@ def tensors(folder, embed):
         p = story["person"]
         turn[p] = turn.get(p, -1) + 1
         who.append(p)
-        held.append(p in HELD_PEOPLE or turn[p] % HELD_STORIES == HELD_STORIES - 1)
+        held.append(p in HELD_PEOPLE or turn[p] % HELD_STORIES == 4)
     return {**{k: v.view(len(stories), LONG, *v.shape[1:]) for k, v in kept.items()},
             "text": torch.cat([torch.zeros(1, vectors.shape[1]), vectors.cpu().float()]), "texts": every,
             "person": torch.tensor(who), "held": torch.tensor(held),
