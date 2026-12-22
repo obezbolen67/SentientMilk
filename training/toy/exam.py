@@ -59,15 +59,18 @@ def live(net, world, days, hold=None, each_day=None, forgets=None, look=None):
     obs, choose = world.obs(), net if not isinstance(net, torch.nn.Module) else None
     state = None if choose else net.start(lives, device)
     reward, hours = torch.zeros(lives, device=device), torch.full((lives,), 0.25, device=device)
-    fresh, rows, reached, wiped = torch.zeros(lives, dtype=torch.bool, device=device), [], -1, False
+    fresh, rows, reached = torch.zeros(lives, dtype=torch.bool, device=device), [], -1
+    wiped = fresh
     while True:
         if each_day and int(world.day.min()) > reached:
             reached = int(world.day.min())
             each_day(world, reached)
             obs = world.obs()
-        if forgets is not None and not wiped and int(world.day.min()) >= forgets:
-            blank, wiped = net.start(lives, device), True
-            state = {k: blank[k] if k in ("h", "fast", "trace", "stored", "stamp", "moment") else v for k, v in state.items()}
+        if forgets is not None:  # each life on its own day: some are half a day ahead of others
+            due, blank = (world.day >= forgets) & ~wiped, net.start(lives, device)
+            wiped = wiped | due
+            state = {k: torch.where(due.view(-1, *[1] * (v.dim() - 1)), blank[k], v)
+                     if k in ("h", "fast", "trace", "stored", "stamp", "moment") else v for k, v in state.items()}
         was = {"day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who.clone(),
                "word": world.word.clone(), "asked": world.asked(), "suits": world.suits.clone(),
                "leaving": world.leaving.clone(), "noise": world.noise.clone(), "kept": world.kept.clone(),

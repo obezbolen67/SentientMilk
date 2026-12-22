@@ -323,6 +323,21 @@ def test_a_word_means_nothing_until_it_was_lived():
     assert out.values.std(0).max() > 1e-4
 
 
+def test_each_life_forgets_on_its_own_day():
+    from training.toy import exam
+    torch.manual_seed(0)
+    brain, world, held = Brain(OBS, len(ACTIONS)).eval(), World(8, seed=4, days=999), []
+
+    def look(think, state, obs, world):
+        held.append(((state["stamp"] > 0).sum(1), world.day.clone()))
+        return {}
+    exam.live(brain, world, 3, forgets=2, look=look)
+    many, day = (torch.stack(x) for x in zip(*held))
+    for life in range(8):
+        starts = int((day[:, life] >= 2).nonzero()[0])
+        assert many[starts - 1, life] > 5 and many[starts, life] == 0 and many[starts + 3, life] > 0
+
+
 def test_nothing_new_teaches_nothing():
     """Dopamine held still brings no news, so no connection changes."""
     torch.manual_seed(0)
