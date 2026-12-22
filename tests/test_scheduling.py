@@ -137,6 +137,13 @@ def test_occurrence_uses_normal_turn_tools_and_a_duplicate_delivery_reuses_its_r
     assert brain.client.history('milk', 'main') == []
 
 
+def test_a_scheduled_run_never_takes_the_number_of_a_deleted_chats_run(brain):
+    _, occurrence = queued_schedule(brain)
+    old = brain.store.add_run('milk', 'chat-1', 'turn', {})
+    brain.store.delete_session('milk', 'chat-1')
+    assert brain.store.start_scheduled_run('milk', occurrence['session'], occurrence['id'], {}, None)[0] > old
+
+
 def test_occurrence_cannot_be_claimed_by_another_app_or_wrong_session(brain):
     _, occurrence = queued_schedule(brain)
     assert brain.client.scheduled_occurrences('cli') == []

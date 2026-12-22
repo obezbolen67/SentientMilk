@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS runs (
     error TEXT, usage TEXT, created REAL NOT NULL, updated REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs(status);
+CREATE TABLE IF NOT EXISTS run_ids (id INTEGER PRIMARY KEY AUTOINCREMENT);
+INSERT OR IGNORE INTO run_ids(id) SELECT id FROM runs;
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, app TEXT NOT NULL, session TEXT NOT NULL, run INTEGER,
     at REAL NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL
@@ -370,11 +372,18 @@ class Store:
 
     def add_run(self, app: str, session: str, kind: str, options: dict, parent: Optional[int] = None,
                 status: str = "queued") -> int:
-        now = time.time()
         with self._db() as db:
-            return db.execute("INSERT INTO runs(app, session, kind, parent, status, options, created, updated) "
-                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                              (app, session, kind, parent, status, dump(options), now, now)).lastrowid
+            return self._new_run(db, app, session, kind, options, parent, status)
+
+    @staticmethod
+    def _new_run(db, app: str, session: str, kind: str, options: dict, parent: Optional[int] = None,
+                 status: str = "queued") -> int:
+        """Its number names its folder, its task and its agent: a deleted run's is never given again."""
+        run, now = db.execute("INSERT INTO run_ids DEFAULT VALUES").lastrowid, time.time()
+        db.execute("INSERT INTO runs(id, app, session, kind, parent, status, options, created, updated) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   (run, app, session, kind, parent, status, dump(options), now, now))
+        return run
 
     def runs_since(self, app: str, since: float) -> List[dict]:
         """An app's runs created at ``since`` or later, the oldest first (a run comes after the run that started it)."""
@@ -616,10 +625,7 @@ class Store:
                 'occurrence': occurrence, 'schedule': found['schedule']}
             if max_steps is not None:
                 options['max_steps'] = max_steps
-            now = time.time()
-            run = db.execute("INSERT INTO runs(app, session, kind, status, options, created, updated) "
-                             "VALUES (?, ?, 'turn', 'queued', ?, ?, ?)",
-                             (app, session, dump(options), now, now)).lastrowid
+            run = self._new_run(db, app, session, "turn", options)
             db.execute("UPDATE schedule_occurrences SET status = 'started', run = ? WHERE id = ?", (run, occurrence))
             return run, True
 

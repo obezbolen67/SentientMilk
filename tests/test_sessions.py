@@ -79,6 +79,16 @@ def test_a_session_is_deleted_with_its_history_but_not_while_she_works_in_it(bra
     assert refused.value.type == "busy"
 
 
+def test_a_deleted_chats_run_number_is_never_given_again(brain):
+    old = turn(brain, "milk", "Remember the milk", session="chat-1")["run"]
+    notes = brain.brain.home / "runs" / str(old) / "progress.md"
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text("The old chat's notes", encoding="utf-8")
+    brain.client.delete_session("milk", "chat-1")
+    new = turn(brain, "milk", "Something else", session="chat-2")["run"]
+    assert new > old and not (brain.brain.home / "runs" / str(new) / "progress.md").exists()
+
+
 def test_compact_sums_up_the_whole_session_now_and_reports_its_context(brain):
     brain.provider.usage = {**brain.provider.usage, "prompt_tokens": 5000}
     turn(brain, "milk", "My cat is called Biscuit", session="chat-1")
