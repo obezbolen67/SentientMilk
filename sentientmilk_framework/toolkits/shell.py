@@ -181,14 +181,7 @@ def job_ended(brain, job: int, code: int) -> None:
     if job in brain.quiet_jobs:
         brain.quiet_jobs.discard(job)
         return
-    last = _lines(record["log"])[-15:]
-    tail = "\n".join(last)
-    mind = getattr(brain, "mind", None)
-    if mind is not None:  # a job that outlived its task: what came of it is hers to know
-        try:
-            mind.job_ended({**record, "status": "stopped" if stopped else "finished"}, code, stopped, last)
-        except Exception:
-            logger.exception("Her mind could not take in how job %s ended", job)
+    tail = "\n".join(_lines(record["log"])[-15:])
     app, session = record["app"], record["session"]
     note = brain.note(app, session, f"Background job {job} {'was stopped' if stopped else f'finished with exit code {code}'}: "
                                     f"{record['command']}\nLast lines:\n{tail}")

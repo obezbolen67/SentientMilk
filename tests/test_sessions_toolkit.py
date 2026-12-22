@@ -51,10 +51,11 @@ def test_she_reads_a_summary_or_the_plain_turns_page_by_page(brain, talk, monkey
 
 
 def test_she_searches_the_plain_turns_of_her_chats_including_this_one(brain, talk):
-    brain.brain.recall.sweep()
     found = kit.sessions_search.func(talk, "OAT milk").splitlines()
-    assert found[0] == 'chat-1 "Groceries" #2 (just now): they: add oat milk you: Added oat milk.'
-    assert kit.sessions_search.func(talk, "hello").splitlines()[0].startswith('main "Today" #1 (just now): they: hello')
+    assert found[0].startswith('chat-1 "Groceries" #2 (') and found[0].endswith(
+        ": user: add oat milk you: Added oat milk.") and len(found) == 1
+    assert ": user: hello" in kit.sessions_search.func(talk, "hello").splitlines()[0]
+    assert kit.sessions_search.func(talk, "ilk").startswith("Nothing in your conversations")  # words, not letters
     with pytest.raises(ToolError):
         kit.sessions_search.func(talk, " ")
 
@@ -84,19 +85,15 @@ def test_deleting_a_chat_asks_even_when_a_rule_allows_it(brain, talk):
     assert "chat-1" in [s["id"] for s in brain.client.sessions("talk")]
 
 
-def test_she_finds_turns_by_what_they_are_about(brain, talk):
-    from conftest import Meaning, use
-    use(brain, Meaning())
+def test_a_turn_with_more_of_the_words_comes_first_and_shows_them(brain, talk):
     brain.provider.replies.append("A tiny platformer with three levels.")
-    turn(brain, "talk", "let's design a pixel platformer", session="chat-3")
-    brain.brain.recall.sweep()
-    assert "pixel platformer" in kit.sessions_search.func(talk, "game")  # no word in common
-    first = kit.sessions_search.func(talk, "platformer").splitlines()[0]
-    assert first.startswith("chat-3 ") and "#1 (just now): they: let's design" in first
+    turn(brain, "talk", "x " * 400 + "let's add a pixel platformer", session="chat-3")
+    found = kit.sessions_search.func(talk, "add platform").splitlines()
+    assert found[0].startswith("chat-3 ") and "pixel platformer" in found[0]  # cut around what was found
+    assert found[1].startswith('chat-1 "Groceries" #2')
 
 
 def test_she_can_keep_a_search_to_dates(brain, talk):
-    brain.brain.recall.sweep()
     assert kit.sessions_search.func(talk, "oat milk", before="2000-01-01").startswith("Nothing in your conversations")
     assert "add oat milk" in kit.sessions_search.func(talk, "oat milk", after="2000-01-01")
     with pytest.raises(ToolError, match="dates, like"):

@@ -26,8 +26,7 @@ from .config import BrainConfig
 TASKS_DIR = Path(__file__).parent / "eval_tasks"
 COPIED_SETTINGS = ("provider", "api_key", "base_url", "model", "light_model", "web_search_key", "thinking_mode",
                    "thinking_tokens", "context_window", "vision", "image_pixels", "request_budget", "claude_command",
-                   "claude_model", "claude_light_model", "claude_effort", "embeddings_base_url",
-                   "embeddings_api_key", "embeddings_model", "embeddings_dimensions")  # her long-term memory too
+                   "claude_model", "claude_light_model", "claude_effort")
 DEFAULT_TOOLKITS = ["files", "shell", "web", "todo", "agents", "schedule"]  # and memory, as every app
 
 
@@ -141,7 +140,6 @@ def run_one(spec: dict, settings: dict, *, compact_between_turns: bool = False) 
                 replies.append(result["reply"])
                 extra["signals_ok"] = extra.get("signals_ok", 0) + bool(result["signals"])
                 runs.append(client.run(result["run"]))
-                server.brain.recall.sweep()  # what was said is in her long-term memory before the next turn
                 if compact_between_turns and index < len(spec["turns"]) - 1:
                     client.compact_session("eval", session)
             extra["schedules"] = len(client.schedules("eval"))

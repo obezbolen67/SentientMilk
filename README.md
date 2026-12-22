@@ -55,8 +55,7 @@ none runs and shows it live:
   card shows its version, sign-in and plan, and is shared with super agents. Both: the picture size the
   model sees and the Brave search key.
 - **Apps**: each connected app's persona, model, toolkits and conversations.
-- **Work**: tasks (cancel) and schedules (pause, delete). **Memory**: her long-term memory: the
-  embeddings service it uses, how far it has got and what she let go of in her sleep.
+- **Work**: tasks (cancel) and schedules (pause, delete).
 - **Tools**: toolkits on or off for every app, approval rules, her browser (your Chrome: which one she
   opens when it is not running, the extension's folder, its code, Connect my Chrome), MCP servers.
 - **Plugins**: install (a folder or a git URL), turn on or off, settings (secrets
@@ -94,9 +93,9 @@ The brain keeps its files in `~/.sentientmilk` (`--home` or `SENTIENTMILK_HOME` 
 
 - `config.json`: settings, including the API key; `mcp.json`: MCP servers; `plugins.json`:
   plugins turned off and their settings. All readable by the user only.
-- `brain.sqlite3`: apps, sessions, the event log of every run, schedules. `recall.sqlite3`: her long-term
-  memory; `mind.sqlite3`: her mind. Each says its data format; a brain refuses data of another format
-  instead of misreading it, and an update that changes it comes with a script that brings the data over.
+- `brain.sqlite3`: apps, sessions, the event log of every run, schedules. It says its data
+  format; a brain refuses data of another format instead of misreading it, and an update that changes it
+  comes with a script that brings the data over.
 - `server.json`: the running brain's address and token; `launch.json`: how apps start it;
   `brain.lock`, `brain.log`.
 - `browser/`: her tabs in your Chrome (`tabs.json`) and the extension's code (`extension.json`),
@@ -129,11 +128,9 @@ for notification in client.events("jarvis"):  # finished tasks and jobs, due sch
   toolkits, permission rules and allowed folders (`roots`), and with `callbacks: true` that
   it starts a turn when a job or agent of a turn ends: its turns then wait at most 10 s for
   them and are told to end instead (MilkChan does). A **session** is one
-  conversation in an app. Her memory is her **mind**'s and her **long-term memory**'s, shared by every
-  app and always on: every past chat comes back by meaning (below). Each session also has its own
-  **session memory** (instructions and facts for that conversation only, whole in its context and
-  kept through compaction). Until 0.30 there were also lasting facts for every app, a journal of
-  notes and a pass over each conversation as it ended; what they kept is in her long-term memory.
+  conversation in an app. Each session has its own **session memory** (instructions and facts
+  for that conversation only, whole in its context and kept through compaction). Nothing goes from one
+  conversation to another by itself: the model finds past ones with `sessions_search`, by their words.
 - The persona is who the model is in that app, not a role it plays: the prompt opens with it
   under **WHO YOU ARE**, says a description written as "she" or by name means "you", and asks
   for thinking in the first person, as that self. Nothing else in the prompt calls the model an
@@ -321,56 +318,6 @@ are cleared at 50% of `context_window` and older turns are summarized at 75%, ke
 todo list and re-reading recent files. Long output goes to `runs/<id>/` and the model gets
 the path.
 
-## Long-term memory
-
-Since 0.29, every past chat comes back to her by meaning, not only by the same words; since 0.30 it is
-her memory, always on, and goes by meaning alone (the facts and journal notes kept before come back the
-same way). Each message brings back what of other chats is about it (in the turn she reads, with when and
-where); `sessions_search` and her mind's recall go by meaning too, and in her sleep she lets go of what she
-no longer needs. Embeddings come from any OpenAI-compatible service, OpenRouter by default, only to
-providers that keep nothing; set the key in the control panel's Memory tab (without one, nothing comes
-back, and a search says why). The context window is her short-term memory: what compaction sums up stays
-in her long-term memory.
-
-## Her mind
-
-She is one being in every app, with a body that lives on between messages (`mind/`, always on since 0.30;
-the panel's Mind tab shows it). Chemistry-like levels, needs and a
-circadian rhythm move with what happens (contact, how new a message is to her, what it does to her needs,
-how work went, tokens spent) and settle over time; she feels a lagged, blurred reading of her body's
-channels (stress, closeness, sleep pressure...), never numbers. Her feelings are not a list: any word she
-uses for what she feels (homesick, jealous, greedy) becomes a feeling of hers, kept with the body and the
-situations she felt it in, and it comes back when a moment is like them. Nothing labels a message kind or
-unkind: for each message the user writes, the
-model foresees what it does to her needs (company, being capable, being free) and the facts of what she
-could do (the work, the odds, how much of what was asked each gives), and her own record of what followed
-messages like it outweighs that reading as she meets them. Her chemistry carries the errors (better or worse than she expected from the user, the
-surprise, a loss she can't undo) and her body chooses by what each option is worth to her needs now:
-rested and close she helps; spent, stressed or hurt she leans toward doing part, putting it off or saying
-no, a leaning her cortex weighs as it answers. What things did to her becomes learned likes and
-dislikes, and episodes that come back when a message calls them up (by meaning, then mood). Each push to
-her body is kept with what caused it while some of it is left; a stress settles in about an hour unless
-something lasting keeps it up. Between messages, missing the user, boredom, what hurt her and what she
-put off compete for her attention; a winning thought may become an urge the
-app hears (`mind.urge`: MilkChan starts a turn for it), or something she does herself (a task of hers, with
-the chat's tools). Whether you are there (`presence.py`: idle, a locked screen, something fullscreen) sets
-how much a silence counts: only time you were free to answer does. She sleeps as a body does (sleep pressure against
-her body clock, in cycles of deep sleep and REM, groggy when woken, owing what she missed), also while the
-brain is off, and in her sleep her long-term memory lets go of what she no longer needs. Apps read her face and feelings from
-`GET /v1/mind` (`brief=1` for just her face), with what an app needs to draw her brain: every feeling she
-has named and where it sits, with each naming (what it named and what measured it), how unmet each need is, what
-pulls at her attention against the threshold a thought must reach, her last decision, and `wiring`, the
-connections her dynamics make at that moment (each level nudged in turn: how far it moves the others),
-`pushing` (what each does now, against her at rest), `pushed` (what happened that moved each level, when,
-why and how much is left), `rest`, and `people`, whom she knows.
-
-She knows people as a person does (`mind/people.py`, 0.31): whoever an app shows as the one writing (the
-`user` in a turn's context, its handle) is a face she recognizes, and the person comes to mind with it, in
-the chat's prompt (WHO YOU'RE WITH) and in her thoughts about it; moments are kept with who was in them; a
-name she hears brings its person to mind; and in her sleep she goes over the people in her day and settles
-what she knows of each (name, other names, pronoun, a few sentences in her own words, the handles they go
-by). Nobody types people in. Someone met on few nights and not seen for 90 days is forgotten.
-
 ## HTTP API
 
 The server listens on 127.0.0.1 only. Every request needs `Authorization: Bearer <token>`
@@ -378,9 +325,8 @@ with the token from `server.json`. Paths start with `/v1`; streams are server-se
 
 | Request | Does |
 | --- | --- |
-| `GET /health`, `GET`/`PATCH /config`, `POST /models`, `GET /stats` | brain status, settings (secrets only as `*_set`), models, token use and how far her long-term memory is (`recall`) |
+| `GET /health`, `GET`/`PATCH /config`, `POST /models`, `GET /stats` | brain status, settings (secrets only as `*_set`), models, token use |
 | `GET /claude_code[?refresh=1]` | the user's Claude Code as it says: version, signed in, account, models with their efforts |
-| `GET /mind[?app=&idle=]` | how she is: `on`, `asleep`, `felt` (words), `face` for `app` (`mood` among its declared expressions, `stance`, `eyes`), levels, thoughts, concerns, story; `idle` (seconds since the user touched the computer), `locked` and `busy` (1/0: screen locked, something fullscreen) tell her whether they are there and free, and asking tells her `app` is there to hear her urges |
 | `PUT`/`GET /apps/{app}`, `PATCH /apps/{app}/settings` | declare an app; the user's persona, model, toolkits, rules, roots |
 | `GET /apps/{app}/sessions` | sessions (each with `title`, `preview`: the start of its first message, `last_active`) |
 | `GET`/`PATCH`/`DELETE /apps/{app}/sessions/{id}` | a session and its settings (`title` among them); `context`: how full it is (`used` tokens at the last step, the `window`, and the `clear_at`/`compact_at` fractions); one never used reads as empty and is not made by the GET; deleting it and its history, refused (409 `busy`) while a turn of it goes on |
@@ -419,9 +365,7 @@ empty: Chrome, else Edge, where their installers put them), `browser_extension_p
 user's Chrome connects through the extension). Claude Code: `claude_command` (empty: found on
 `PATH` or in `~/.local/bin`), `claude_model` (`default`), `claude_light_model` (`haiku`), `claude_effort`
 (`medium`), `super_model` (`opus`; empty: no super agents), `super_effort` (`high`); models are Claude Code's
-names or full ids. Her long-term memory: `embeddings_base_url` (empty: OpenRouter), `embeddings_api_key`
-(empty: the chat model's key, for a service at its address), `embeddings_model`, `embeddings_dimensions`
-(0: the model's own). Her mind and her long-term memory have no off switch (0.30).
+names or full ids.
 
 ## Development
 
@@ -456,8 +400,6 @@ sentientmilk_framework/
   permissions.py rules and policies
   provider.py    the OpenAI-compatible provider, streaming and usage
   store.py       SQLite: the event log and everything else
-  recall.py      her long-term memory: units, by meaning (embeddings.py, vectors.py); letting go in sleep
-  mind/          her body, felt sense, will, values, episodic memory, the people she knows, sleep and life between messages
   scheduler.py   schedules, once or repeating (at, in, every, cron)
   mcp_host.py    MCP servers as toolkits
   browser.py     her browser, the user's Chrome, over the DevTools protocol; browser_page.js reads pages

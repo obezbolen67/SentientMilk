@@ -1,5 +1,4 @@
-"""Session memory: one chat's own, always whole in its context; what lasts beyond a chat is her long-term memory's
-(test_recall.py)."""
+"""Session memory: one chat's own, always whole in its context."""
 
 
 from conftest import turn

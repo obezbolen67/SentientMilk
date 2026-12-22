@@ -1,11 +1,9 @@
 import asyncio
 import time
 
-import pytest
 from conftest import wait_for
 from textual.widgets import Button, DataTable, Input, OptionList, Select, SelectionList, TextArea
 
-from sentientmilk_framework.mind.feel import naming
 from sentientmilk_framework.panel import Panel
 
 
@@ -250,86 +248,6 @@ def test_a_table_message_that_lands_while_the_panel_closes_is_dropped(brain):
     panel.show_plugin()
     panel.show_skill()
     panel.show_task()
-
-
-@pytest.mark.mind
-def test_her_mind_shows_in_its_tab(brain):
-    brain.brain.mind.self["thoughts"] = [{"at": time.time(), "kind": "wonder", "thought": "Clouds are odd.",
-                                          "want": "nothing", "leaned": None, "episode": None},
-                                         {"at": time.time() - 60, "kind": "wonder", "thought": "I miss them.",
-                                          "want": "tell", "leaned": None, "went": "kept",
-                                          "episode": None}]
-    brain.brain.mind.self["self_view"] = {"text": "I sulk when ignored.", "since": time.time(), "at": time.time()}
-    brain.brain.mind.self["looked"] = {"at": time.time(), "about": "the clock"}
-    brain.brain.mind.self["remembered"] = [{"at": time.time(), "episode": 1, "text": "The night the song played.",
-                                            "by": "playing: clair de lune", "moved": {"cortisol": 0.2, "oxytocin": 0.1}}]
-    for at in (time.time() - 60, time.time()):
-        brain.brain.mind.feelings.sort(naming("restless", "I'm restless tonight.", at, "tool", "now",
-                                              measure={"of": "reading", "way": {"noradrenaline": 0.5}}),
-                                       {"way": {"noradrenaline": 0.5}, "appraisal": None}, {}, None)
-    reactions = brain.brain.mind.reactions  # what she has learned to react to, without her embedder: around
-    reactions.learn([{"text": "in front: outlook — boss", "kind": "around", "source": "around", "salience": 1.0}],
-                    {"cortisol": 1.2, "reward": -0.8}, 0.9, time.time())
-    brain.brain.mind.self["reacted"] = [{"at": time.time(), "text": "in front: outlook — boss", "by": "reading",
-                                         "predicted": {"cortisol": 1.1}, "moved": {"cortisol": 0.0}}]
-
-    async def scenario(panel, pilot):
-        panel.action_tab("mind")
-        await until(pilot, lambda: "You feel" in str(panel.query_one("#mind-now").render())
-                    or "Nothing stands out" in str(panel.query_one("#mind-now").render()))
-        assert "energy" in str(panel.query_one("#mind-body").render())
-        assert "Clouds are odd." in str(panel.query_one("#mind-thoughts").render())
-        assert "tell, kept for when you write" in str(panel.query_one("#mind-thoughts").render())  # what came of it
-        assert "Likes" in str(panel.query_one("#mind-self").render())
-        assert "I sulk when ignored." in str(panel.query_one("#mind-self").render())  # what she knows of herself
-        assert "for the clock" in str(panel.query_one("#mind-self").render())  # and when she last looked inward
-        assert "restless ×2" in str(panel.query_one("#mind-self").render())  # the feelings she named herself
-        assert "I'm restless tonight." in str(panel.query_one("#mind-self").render())  # in her own words
-        came = str(panel.query_one("#mind-remembered").render())  # what came back, by what, what it stirred
-        assert "The night the song played." in came and "brought back by playing: clair de lune" in came
-        assert "more strain" in came
-        learned = str(panel.query_one("#mind-reactions").render())  # what sets her off, and what it sets off
-        assert "in front: outlook — boss" in learned and "more strain" in learned and "less reward" in learned
-        assert "lately: reading" in learned
-        # what it called for and what her body measurably moved are told apart (her strain was at its ceiling)
-        assert "called for more strain · moved her nothing measurable" in learned
-        assert "foresees more strain" in learned and "got over it" not in learned
-        assert not panel.query("#mind-on")  # always on: there is no switch
-    run(brain, scenario)
-
-
-def test_where_her_long_term_memory_is_embedded_is_set_in_the_memory_tab(brain):
-    async def scenario(panel, pilot):
-        panel.action_tab("memory")
-        await until(pilot, lambda: "memories embedded" in str(panel.query_one("#e-status").render()))
-        assert "sent to https://openrouter.ai/api/v1" in str(panel.query_one("#e-status").render())
-        panel.query_one("#e-model", Input).value = "google/gemini-embedding-2"
-        panel.query_one("#e-key", Input).value = "sk-or-test"
-        panel.query_one("#e-dims", Input).value = "768"
-        await press(pilot, panel, "e-save")
-        await until(pilot, lambda: brain.client.config()["embeddings_model"] == "google/gemini-embedding-2")
-        assert panel.query_one("#e-key", Input).value == ""  # never shown again
-        assert not panel.query("#e-mode")  # always on: there is no off
-    run(brain, scenario)
-    config = brain.client.config()
-    assert "embeddings" not in config and config["embeddings_api_key_set"] and config["embeddings_dimensions"] == 768
-
-
-@pytest.mark.mind
-def test_her_ways_show_in_the_mind_tab_and_the_user_can_take_one_out(brain):
-    brain.brain.mind.keep_way("sign_off", "I answer the user", "I end with a milk glass", "told")
-    brain.brain.mind.keep_way("short", "the user asks a quick thing", "I answer in a line", "told")
-    brain.client.forget_way("short")  # the API takes one out
-    assert [w["name"] for w in brain.client.mind()["ways"]] == ["sign_off"]
-
-    async def scenario(panel, pilot):
-        panel.action_tab("mind")
-        table = panel.query_one("#way-table", DataTable)
-        await until(pilot, lambda: table.row_count == 1)
-        assert "I end with a milk glass" in str(table.get_row("sign_off"))
-        await press(pilot, panel, "way-forget")
-        await until(pilot, lambda: not brain.brain.mind.ways.known)
-    run(brain, scenario)
 
 
 def test_a_brain_of_another_version_is_named_with_the_way_to_run_this_one(brain, monkeypatch):

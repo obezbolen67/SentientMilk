@@ -287,7 +287,6 @@ class Loop:
                     profile = brain.profile(run["app"], run["session"], run["options"].get("profile"))
                     toolset, plugins = brain.toolset(profile, run["kind"]), brain.plugins.version
                 events = store.run_events(run_id)
-                brain.mind.during(run, events)  # her body lives through her work as it goes
                 steps = sum(1 for e in events if e["type"] == "assistant")
                 # no step limit unless the caller set one (an eval): a run ends when its work is done or it is stopped
                 budget = run["options"].get("max_steps")
@@ -298,13 +297,7 @@ class Loop:
                     brain.note(run["app"], run["session"], LAST_STEP)
                 if run["kind"] in ("turn", "task"):
                     self.brain.agents.take_mail(run)  # what its agents sent meanwhile
-                steering = self.brain.runs.take_messages(run, emit)
-                if not steering and "files_read" in toolset.by_name and (not budget or steps + 1 < budget):
-                    verification = brain.mind.verify_step(run, events)
-                    if verification:
-                        store.add_event(run["app"], run["session"], run_id, "assistant",
-                                        {"message": verification, "usage": {}, "source": "content verification"})
-                        continue
+                self.brain.runs.take_messages(run, emit)
                 message, usage = self._think(run, profile, toolset, emit)
                 store.add_event(run["app"], run["session"], run_id, "assistant", {"message": message, "usage": usage})
                 self._count(run_id, usage)
@@ -508,10 +501,6 @@ class Loop:
                 self._result(run, call, name, arguments, result, status, emit)
                 attachments.extend(result.images)
 
-        try:  # before they run: a call that changes something can be her choosing to act (Mind.acting)
-            self.brain.mind.acting(run, [(name, arguments, tool_) for _, name, tool_, arguments in ready])
-        except Exception:
-            logger.warning("Her mind could not take in what she is about to do", exc_info=True)
         groups: List[list] = []  # in the model's order: reads next to each other run together
         for item in ready:
             if item[2].readonly and groups and groups[-1][-1][2].readonly:
@@ -547,10 +536,8 @@ class Loop:
     def _think(self, run: dict, profile: dict, toolset: Toolset, emit):
         brain = self.brain
         settings = brain.config.values()
-        # her body sets whether she thinks it through (mind/life.py reflexive): worn out or badly stressed, she
-        # answers on reflex, the provider's thinking off
-        model, reflex = run["options"].get("model") or profile["model"], brain.mind.reflexive(run)
-        provider = brain.provider(model, "none" if reflex else None)
+        provider = brain.provider(run["options"].get("model") or profile["model"])
+
         def system():
             return context.system_prompt(profile, brain.session_snapshot(profile), brain.shell_label(),
                                          toolset.by_name, toolset.toolmap(profile), brain.skills.prompt())
@@ -591,10 +578,6 @@ class Loop:
                 error = classify(exc)
                 too_long = error.type == "payload_too_large" or (
                     error.http_status == 400 and "context" in (error.details or "").lower())
-                if reflex and error.http_status == 400 and not too_long:  # it will not answer without thinking:
-                    brain.mind.reflexes, reflex = False, False  # she thinks as the user set, from now on
-                    provider = brain.provider(model)
-                    continue
                 if too_long and not compacted:
                     self.compact(run, profile, force=True)
                     compacted = True

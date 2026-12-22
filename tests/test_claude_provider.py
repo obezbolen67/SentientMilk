@@ -41,7 +41,7 @@ def test_she_thinks_with_claude_code_and_only_with_what_sentientmilk_gives_it(br
         assert flag in args  # none of the user's CLAUDE.md, settings, plugins or MCP servers
     assert args[args.index("--tools") + 1] == "" and args[args.index("--model") + 1] == "default"
     assert args[args.index("--effort") + 1] == "medium"
-    assert "In this app you are called CLI" in started["system"]  # her own prompt, from a file
+    assert "This app shows you as CLI" in started["system"]  # her own prompt, from a file
     tools = next(e["tools"] for e in claude.log() if "tools" in e)
     assert "files_read" in tools and "shell_run" in tools and "tools_search" not in tools  # all of hers, none deferred
 
@@ -108,18 +108,6 @@ def test_a_conversation_that_cannot_go_on_starts_from_a_record_of_it(brain, clau
     first = text(claude.said()[0])
     assert first.startswith(RECORD) and "hello api" in first and "<you>\nHi from the API.\n</you>" in first
     assert result["reply"] == "echo: and now?"  # the new message after the record
-
-
-@pytest.mark.mind  # Claude Code has no thinking off: on reflex she thinks the least it can
-def test_worn_out_she_answers_at_claude_codes_least_effort(brain, claude):
-    mind = brain.brain.mind
-    with mind._lock:
-        mind.body.levels.update(adenosine=0.95, energy=0.3)
-    assert brain.client.turn("cli", "main", "hello there")["reply"].startswith("echo: ")
-    args = next(s["args"] for s in claude.starts() if "--no-session-persistence" not in s["args"])
-    assert args[args.index("--effort") + 1] == "low"
-    brain.client.update_config(claude_effort="low")  # already the least: nothing to fall back to
-    assert mind.state()["depth"] is None
 
 
 def test_her_helpers_are_one_off_calls_on_the_helper_model(brain, claude):

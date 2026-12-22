@@ -1,16 +1,14 @@
-"""Sessions: your conversations in this app (not your agents' or the tasks you were asked for), and the tasks
-you did on your own: list them, read one's summary or its plain turns (a task of yours: each step), search
-them, rename or delete a conversation."""
+"""Sessions: your conversations in this app (not your agents' or tasks'): list them, read one's summary or its
+plain turns, search them, rename or delete one."""
 
-import time
+import re
 from datetime import datetime
 
 from .. import mentions
-from ..mind.memory import line
 from . import ToolContext, ToolError, Toolkit, cap, tool
 
 PAGE = 40  # turns a page; offset reads on
-SNIPPET = 320  # of a turn found; sessions_read shows the whole of it
+SNIPPET, HITS = 320, 10  # of a turn found (sessions_read shows the whole of it), and how many turns
 
 
 def _find(ctx: ToolContext, session: str) -> dict:
@@ -26,17 +24,11 @@ def _name(found: dict) -> str:
 
 @tool(readonly=True, args={"query": "Words in the title or first message (default: all of them)."})
 def sessions_list(ctx: ToolContext, query: str = ""):
-    """Your conversations in this app and the tasks you did on your own, newest first: id, title, turns (a
-    task: how it went), when it was last active and a line of its summary. Read one with sessions_read."""
+    """Your conversations in this app, newest first: id, title, turns, when it was last active and a line of
+    its summary. Read one with sessions_read."""
     needle, rows = query.strip().casefold(), []
-    for found in mentions.chats(ctx.brain, ctx.app, own=True):
+    for found in mentions.chats(ctx.brain, ctx.app):
         if needle not in f"{found['title'] or ''} {found['preview']} {found['id']}".casefold():
-            continue
-        if found.get("own"):
-            run = found["own"]
-            reply = (run.get("result") or {}).get("reply") or ""
-            rows.append(f"{_name(found)} · {run['status']} · last active {mentions.stamp(found['last_active'])}"
-                        + (f" — {mentions.short(reply, 120)}" if reply else ""))
             continue
         said = sum(e["role"] == "user" for e in ctx.brain.history(ctx.app, found["id"]))
         line = (_name(found) + (" (this one)" if found["id"] == ctx.session else "")
@@ -53,37 +45,24 @@ def sessions_list(ctx: ToolContext, query: str = ""):
     "offset": "For turns: skip this many turns, to read on."})
 def sessions_read(ctx: ToolContext, session: str, part: str = "summary", offset: int = 0):
     """Read one of your conversations, including this one: its summary, or its plain turns (user messages and
-    your replies, without tool calls), a page at a time; or a task you did on your own: what you kept of it and
-    the jobs it started, or each of its steps (the goal, every tool call and what came of it, its report)."""
+    your replies, without tool calls), a page at a time."""
     if part not in ("summary", "turns"):
         raise ToolError("part must be summary or turns.")
     found = _find(ctx, session)
     if part == "summary":
         return mentions.card(ctx.brain, ctx.app, ctx.session, "session", found["id"])
-    own = bool(found.get("own"))
-    grouped = mentions.turns(ctx.brain, ctx.app, found["id"], tools=own)
+    grouped = mentions.turns(ctx.brain, ctx.app, found["id"])
     start = max(0, int(offset or 0))
     page, lines = grouped[start:start + PAGE], []
     for number, entries in enumerate(page, start + 1):
         for index, entry in enumerate(entries):
             lead = f"{number}. " if index == 0 else " " * len(f"{number}. ")
-            lines.append(lead + (_step(entry) if own else f"{mentions.speaker(entry)}: {entry['text']}"))
+            lines.append(f"{lead}{mentions.speaker(entry)}: {entry['text']}")
     if not grouped:
         return f"{_name(found)} has no turns."
     if start + len(page) < len(grouped):
         lines.append(f"[turns {start + 1}-{start + len(page)} of {len(grouped)}; more with offset={start + len(page)}]")
     return cap(ctx, "\n".join(lines), "turns") or f"{_name(found)} has {len(grouped)} turns; offset={start} is past them."
-
-
-def _step(entry: dict) -> str:
-    """One step of a task of hers: the goal it was given, a tool call and what came of it, or what it said."""
-    if entry["role"] == "user":
-        return f"goal: {entry['text']}"
-    if entry["role"] == "tool":
-        target = next((v for v in entry["arguments"].values() if isinstance(v, str)), "")
-        return (f"you used {entry['name']}" + (f" ({mentions.short(target, 160)})" if target else "")
-                + f", {entry['status']}: {mentions.short(entry['text'], SNIPPET)}")
-    return f"you: {entry['text']}"
 
 
 def _date(value: str, name: str):
@@ -95,34 +74,39 @@ def _date(value: str, name: str):
         raise ToolError(f"{name}: after and before are dates, like 2026-11-03.") from None
 
 
-@tool(readonly=True, args={"query": "What to find, in any words: what it was about (e.g. 'oat milk', 'that game idea').",
+@tool(readonly=True, args={"query": "Words that were said (e.g. 'oat milk'); turns with more of them come first.",
                            "after": "Only from this date on, like 2026-11-03 (optional).",
                            "before": "Only before this date, like 2026-11-10 (optional)."})
 def sessions_search(ctx: ToolContext, query: str, after: str = "", before: str = ""):
-    """Find what was said in your conversations, including this one, by meaning: the turns about it, in any
-    words, best first (session, turn number and when). Read more of one with sessions_read(part="turns",
-    offset=...)."""
-    if not query.strip():
+    """Find what was said in your conversations, including this one, by its words: the turns with most of them
+    first, then the newest (session, turn number and when). Nothing found: try other words for it. Read more
+    of one with sessions_read(part="turns", offset=...)."""
+    words = [re.compile(rf"\b{word}") for word in set(re.findall(r"\w+", query.casefold()))]
+    if not words:
         raise ToolError("Say what to find, e.g. query='oat milk'.")
     since, until = _date(after, "after"), _date(before, "before")
-    chats = {chat["id"]: chat for chat in mentions.chats(ctx.brain, ctx.app, own=True)}
-    try:
-        hits = ctx.brain.recall.search(query, count=10, sources=("turn",), app=ctx.app, after=since, before=until)
-    except Exception as exc:  # no key, the service down: nothing is found by meaning now
-        raise ToolError(f"Your long-term memory cannot be searched now: {exc}") from None
-    found, numbers, now = [], {}, time.time()
-    for hit in hits:
-        if hit["session"] not in chats:
-            continue
-        if hit["session"] not in numbers:  # each round's turn number, for sessions_read's offset
-            numbers[hit["session"]] = {str(next((e["id"] for e in entries if "id" in e), "")): number
-                                       for number, entries in enumerate(mentions.turns(ctx.brain, ctx.app,
-                                                                                       hit["session"]), 1)}
-        number = numbers[hit["session"]].get(hit["ref"].rsplit("#", 1)[0])
-        when = line({"at": hit["at"], "text": ""}, now).strip()[1:-1]
-        found.append(f"{_name(chats[hit['session']])}{f' #{number}' if number else ''} ({when}): "
-                     f"{hit['text'][:SNIPPET]}")
-    return cap(ctx, "\n".join(found), "search") if found else f"Nothing in your conversations is about {query!r}."
+    hits = []
+    # shortcut: reads every chat's turns at each search; an SQLite FTS index when that gets slow
+    for chat in mentions.chats(ctx.brain, ctx.app):
+        for number, entries in enumerate(mentions.turns(ctx.brain, ctx.app, chat["id"]), 1):
+            at = entries[0]["time"]
+            if (since and at < since) or (until and at >= until):
+                continue
+            text = " ".join(f"{mentions.speaker(entry)}: {entry['text']}" for entry in entries)
+            low = text.casefold()
+            places = [match.start() for word in words if (match := word.search(low))]
+            if places:
+                hits.append((len(places), at, f"{_name(chat)} #{number} ({mentions.stamp(at)}): "
+                                              f"{_around(text, min(places))}"))
+    hits.sort(key=lambda hit: hit[:2], reverse=True)
+    return cap(ctx, "\n".join(hit[2] for hit in hits[:HITS]), "search") or \
+        f"Nothing in your conversations has the words {query!r}."
+
+
+def _around(text: str, place: int) -> str:
+    """SNIPPET characters of a turn, from a little before ``place``."""
+    start = max(0, place - SNIPPET // 4)
+    return ("…" if start else "") + text[start:start + SNIPPET] + ("…" if start + SNIPPET < len(text) else "")
 
 
 @tool(policy="auto", rule_arg="session", args={"session": "Its id or exact title.", "title": "The new title."})

@@ -1,10 +1,10 @@
 """sight.py: lattices from things' boxes and from drawn lines, looks named once, slots as places, and what changed."""
 import time
 
+import drawn_screens as drawn
 import numpy
 from PIL import Image, ImageDraw, ImageFont
 
-import drawn_screens as drawn
 from sentientmilk_framework import sight
 
 

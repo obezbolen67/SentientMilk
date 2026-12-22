@@ -2,17 +2,14 @@
 kept in its state like the todo list: instructions to follow here and what the work must keep in mind. It
 outlasts compaction, a return to a message puts it back as it was then, and it ends with the session. The
 agents and tasks working for the session follow it; only the session's own turns change it.
-
-What lasts beyond a chat is her long-term memory's (recall.py): every past chat comes back by meaning.
 """
 
 from . import ToolContext, ToolError, Toolkit, tool
 
 GUIDE = ("When the user tells you how to work in this chat (what to do or avoid, what to use, how to answer), or "
          "you settle something you must keep to here, save it with memory_save right away: it stays in THIS "
-         "SESSION'S MEMORY through compaction, where the conversation alone may not. How to do things from now on, "
-         "in every chat, is a way of yours (ways_keep). What you learn about the user you need not save: your past "
-         "chats come back to you by meaning.")
+         "SESSION'S MEMORY through compaction, where the conversation alone may not. Nothing goes from one chat to "
+         "another by itself: when an earlier one matters here, find it with sessions_search.")
 
 
 def _need(**values):
@@ -68,4 +65,4 @@ def memory_forget(ctx: ToolContext, key: str):
     return f"Forgot {key} for this chat." if found[0] else f"This chat's memory has no {key}."
 
 
-TOOLKIT = Toolkit("memory", "This chat's memory (shown in full above).", [memory_save, memory_forget], part=True, inner=True)
+TOOLKIT = Toolkit("memory", "This chat's memory (shown in full above).", [memory_save, memory_forget], part=True)

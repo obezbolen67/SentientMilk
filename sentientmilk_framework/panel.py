@@ -40,12 +40,11 @@ from textual.widgets import (
     TextArea,
 )
 
-from . import __version__, autostart, embeddings
+from . import __version__, autostart
 from .claudecode import EFFORT_NAMES
 from .client import BrainClient, connect, start_command
 from .config import DEFAULT_BASE_URL, DEFAULT_MODEL, SHELLS
 from .exceptions import BrainError
-from .mind.feel import CHANNELS
 from .thinking import THINKING_MODES
 
 OK, WARN, BAD, MUTED, ACCENT = "#7bd88f", "#f2c35b", "#ff6b7a", "#8b8fa3", "#b3a4ff"
@@ -96,7 +95,7 @@ def model_options(claude: dict, *chosen: str) -> List[Tuple[str, str]]:
 THEME = Theme(name="sentientmilk", primary=ACCENT, secondary="#7fd1c7", accent="#ffd59e", foreground="#e9e6f2",
               background="#0d0f15", surface="#141720", panel="#1b1f2c", success=OK, warning=WARN, error=BAD)
 FlatButton = partial(Button, flat=True)  # muted until hovered: calmer than solid blocks
-TABS = ("overview", "provider", "apps", "work", "memory", "mind", "tools", "plugins", "skills", "logs")
+TABS = ("overview", "provider", "apps", "work", "tools", "plugins", "skills", "logs")
 SHELL_NAMES = {"": "Automatic (Windows PowerShell on Windows, bash elsewhere)", "powershell": "Windows PowerShell 5.1",
                "pwsh": "PowerShell 7", "bash": "bash", "sh": "sh", "cmd": "cmd.exe"}
 STATUS_COLORS = {"working": ACCENT, "queued": MUTED, "input_required": WARN, "completed": OK, "failed": BAD,
@@ -416,10 +415,6 @@ class Panel(App):
                 yield from self.compose_apps()
             with TabPane("Work", id="work"):
                 yield from self.compose_work()
-            with TabPane("Memory", id="memory"):
-                yield from self.compose_memory()
-            with TabPane("Mind", id="mind"):
-                yield from self.compose_mind()
             with TabPane("Tools", id="tools"):
                 yield from self.compose_tools()
             with TabPane("Plugins", id="plugins"):
@@ -574,52 +569,6 @@ class Panel(App):
                     yield FlatButton("Pause / resume", id="schedule-toggle")
                     yield FlatButton("Delete", id="schedule-delete", variant="error")
 
-    def compose_memory(self) -> ComposeResult:
-        yield Static("Her long-term memory: every past chat comes back to her by meaning, through an embeddings "
-                     "service; each chat's own memory is in its app. In her sleep she lets go of what she no "
-                     "longer needs.", classes="hint")
-        with VerticalScroll():
-            with Vertical(classes="card", id="recall-card"):
-                with Grid(classes="form"):
-                    yield Label("Service address")
-                    yield Input(placeholder=embeddings.DEFAULT_URL, id="e-url")
-                    yield Label("Model")
-                    yield Input(placeholder=embeddings.DEFAULT_MODEL, id="e-model")
-                    yield Label("API key")
-                    yield Input(password=True, id="e-key")
-                    yield Label("Dimensions (0: the model's own)")
-                    yield Input(type="integer", id="e-dims")
-                yield Static(id="e-status")
-                with Horizontal(classes="buttons"):
-                    yield FlatButton("Save long-term memory", id="e-save", variant="primary")
-
-    def compose_mind(self) -> ComposeResult:
-        yield Static("Her own mind: a body that lives on between messages, the feelings it gives her, what she "
-                     "wants and dislikes, her thoughts and her sleep. They decide with her what she does, so she "
-                     "may put something off or say no. She feels all this; she never sees these numbers.",
-                     classes="hint")
-        with VerticalScroll():
-            with Vertical(classes="card", id="mind-card"):
-                yield Static(id="mind-now")
-            with Horizontal(classes="row"):
-                with Vertical(classes="card", id="mind-body-card"):
-                    yield Static(id="mind-body")
-                with Vertical(classes="card", id="mind-thoughts-card"):
-                    yield Static(id="mind-thoughts")
-            with Vertical(classes="card", id="mind-remembered-card"):
-                yield Static(id="mind-remembered")
-            with Vertical(classes="card", id="mind-reactions-card"):
-                yield Static(id="mind-reactions")
-            with Vertical(classes="card", id="mind-self-card"):
-                yield Static(id="mind-self")
-            with Vertical(classes="card", id="mind-ways-card"):
-                yield Static("Her ways: how she does things in every chat. She takes one on when you tell her to do "
-                             "things so from now on, or falls into one; her sleep keeps them. Tell her to stop, or "
-                             "take one out here.", classes="hint")
-                yield DataTable(id="way-table", cursor_type="row", zebra_stripes=True)
-                with Horizontal(classes="buttons"):
-                    yield FlatButton("Forget this way", id="way-forget", variant="error")
-
     def compose_tools(self) -> ComposeResult:
         yield Static("What the brain may do on this computer. A toolkit switched off here is off for every app.",
                      classes="hint")
@@ -705,13 +654,9 @@ class Panel(App):
                             ("thinking-card", "Pictures and web search"), ("super-card", "Super model"),
                             ("apps-pane", "Apps"),
                             ("persona-card", "Persona"), ("app-settings-card", "Settings"),
-                            ("sessions-card", "Conversations"), ("recall-card", "Long-term memory"),
+                            ("sessions-card", "Conversations"),
                             ("tasks-card", "Background tasks and agents"), ("schedules-card", "Schedules"),
                             ("toolkits-card", "Toolkits"),
-                            ("mind-card", "Now"), ("mind-body-card", "Her body"),
-                            ("mind-thoughts-card", "Her thoughts"), ("mind-remembered-card", "What came back to her"),
-                            ("mind-reactions-card", "What she has learned to react to"),
-                            ("mind-self-card", "What she has come to like, and who she knows"),
                             ("runtime-card", "Runtime and permissions"), ("browser-card", "Her browser"),
                             ("mcp-card", "MCP servers"),
                             ("plugins-card", "Plugins")):
@@ -724,7 +669,6 @@ class Panel(App):
             "mcp": ("Server", "State", "Tools", "Runs", "Problem"),
             "plugin-table": ("Plugin", "Version", "State", "Tools", "From"),
             "skill-table": ("Skill", "Started by", "State", "Description"),
-            "way-table": ("When", "She", "From", "Strength"),
         }
         for table, names in columns.items():
             self.main.query_one(f"#{table}", DataTable).add_columns(*names)
@@ -819,8 +763,7 @@ class Panel(App):
             return
         self.show_state()
         live = {"overview": self.load_overview, "apps": self.load_app_tables, "work": self.load_work,
-                "memory": self.load_memory, "mind": self.load_mind, "tools": self.load_mcp,
-                "plugins": self.load_plugins}
+                "tools": self.load_mcp, "plugins": self.load_plugins}
         active = self.main.query_one(TabbedContent).active
         live.get(active, lambda: None)()
         if active in ("overview", "provider") and self.state == "running":  # signed in or out meanwhile
@@ -1094,7 +1037,7 @@ class Panel(App):
         self.main.query_one("#app-model", Input).value = settings.get("model", "")
         self.main.query_one("#app-roots", Input).value = ", ".join(settings.get("roots", []))
         declared = []
-        for kit in ["memory", "ways", "inward"] + declaration.get("toolkits", []):  # every app has these, listed or not
+        for kit in ["memory"] + declaration.get("toolkits", []):  # every app has the chat's memory, listed or not
             declared += [k for k in kits["toolkits"] if k.startswith("mcp:")] if kit == "mcp:*" else [kit]
         off_everywhere = set(self.settings.get("disabled_toolkits", []))
         off_here = set(settings.get("disabled_toolkits", []))
@@ -1131,7 +1074,7 @@ class Panel(App):
                              done="Persona saved." if text else "Back to the app's own persona."):
             self.show_app(app)
 
-    # ============== Work and memory ==============
+    # ============== Work ==============
 
     def load_work(self) -> None:
         tasks = self.call(lambda c: sorted(c.tasks() + c.tasks(kind="agent"), key=lambda t: -t["id"]), quiet=True)
@@ -1163,134 +1106,6 @@ class Panel(App):
                    else escape(cut(result.get("reply", ""), 600)) or f"[{MUTED}]still working…[/]")
         self.main.query_one("#task-detail", Static).update(
             f"[b]#{task['id']}[/] {escape(task['options'].get('goal', ''))}\n{outcome}")
-
-    def load_memory(self) -> None:
-        settings = self.call(lambda c: c.config(), quiet=True)
-        if settings is not None:
-            self.load_recall(settings)
-
-    def load_recall(self, settings: dict) -> None:
-        """Where her long-term memory is embedded, and how far it has got."""
-        self.main.query_one("#e-url", Input).value = settings["embeddings_base_url"]
-        self.main.query_one("#e-model", Input).value = settings["embeddings_model"]
-        self.main.query_one("#e-dims", Input).value = str(settings["embeddings_dimensions"])
-        self.main.query_one("#e-key", Input).placeholder = (
-            "saved · type a new key to replace it" if settings["embeddings_api_key_set"]
-            else "paste the service's key (empty: her chat model's, at the same address)")
-        status = (self.call(lambda c: c.stats(), quiet=True) or {}).get("recall") or {}
-        state = status.get("state", "")
-        shown = (f"[{OK}]✓ ready[/]" if state == "ready" else f"[{WARN}]{escape(state)}[/]") if state else ""
-        if status:
-            shown += (f"  [{MUTED}]{status['embedded']:,} of {status['units']:,} memories embedded"
-                      + (f" · {status['forgotten']:,} let go in her sleep" if status.get("forgotten") else "")
-                      + (f" · ${status['spent']:.4f} spent since the brain started" if status.get("spent") else "")
-                      + "[/]")
-        where = settings["embeddings_base_url"] or embeddings.DEFAULT_URL
-        shown += (f"\n[{MUTED}]Every chat she has is sent to {escape(where)} to be embedded"
-                  + (" (on OpenRouter, only to providers that keep and train on nothing)." if "openrouter.ai" in where
-                     else ".") + "[/]")
-        self.main.query_one("#e-status", Static).update(shown)
-
-    def save_recall(self) -> None:
-        try:
-            changes = {"embeddings_base_url": self.main.query_one("#e-url", Input).value.strip(),
-                       "embeddings_model": self.main.query_one("#e-model", Input).value.strip(),
-                       "embeddings_dimensions": number(self.main.query_one("#e-dims", Input), "Dimensions")}
-        except ValueError as exc:
-            return self.notify(str(exc), severity="error")
-        key = self.main.query_one("#e-key", Input).value.strip()
-        if key:
-            changes["embeddings_api_key"] = key
-        saved = self.call(lambda c: c.update_config(**changes),
-                          done="Saved. Her long-term memory embeds with it from now on.")
-        if saved is not None:
-            self.main.query_one("#e-key", Input).value = ""
-            self.load_recall(saved)
-
-    def load_mind(self) -> None:
-        state = self.call(lambda c: c.mind(), quiet=True)
-        if state is None:
-            return
-        awake = f"[{MUTED}]asleep[/]" if state["asleep"] else f"[{OK}]awake[/]"
-        here = "the user is here" if state["present"] else "the user is away"
-        worn = " · worn out: answers on reflex" if state.get("depth") else ""
-        self.main.query_one("#mind-now", Static).update(
-            f"{awake} · {here} · {state['memories']} memories{worn}\n{escape(state['felt'])}")
-
-        def bar(value: float) -> str:
-            filled = round(max(0.0, value) * 20)
-            return "█" * filled + f"[{MUTED}]" + "·" * (20 - filled) + "[/]"
-        levels = state["levels"]
-        rows = [(name, f"{bar(levels[name])} {levels[name]:+.2f}" if name == "reward" else bar(levels[name]))
-                for name in ("energy", "adenosine", "dopamine", "reward", "serotonin", "noradrenaline",
-                             "acetylcholine", "cortisol", "oxytocin", "endorphin", "social", "novelty",
-                             "competence", "autonomy", "bond", "grievance")]
-        self.main.query_one("#mind-body", Static).update(
-            "\n".join(f"[{MUTED}]{label:<13}[/] {value}" for label, value in rows))
-        went = {"offered": "offered to the app", "kept": "kept for when you write", "said": "said",
-                "let go": "let go", "brought up": "brought up when you wrote", "passed": "passed",
-                "waits": "her last message still unanswered", "task": "a task of hers",
-                "let be": "she let it be"}  # what came of it
-        thoughts = [f"[{MUTED}]{when(item['at'])} · {item['kind']}"
-                    + (f" → {item['want']}" if item["want"] != "nothing" else "")
-                    + (f", {went[item['went']]}" if item.get("went") in went else "")
-                    + f"[/]\n{escape(item['thought'])}" for item in state["thoughts"]]
-        self.main.query_one("#mind-thoughts", Static).update("\n\n".join(thoughts) or f"[{MUTED}]None yet.[/]")
-
-        def stirred(moved: dict) -> str:  # what feeling it again did to her, the most first
-            return ", ".join(f"{'more' if lots > 0 else 'less'} {CHANNELS[name][0]}"
-                             for name, lots in sorted(moved.items(), key=lambda item: -abs(item[1]))[:3])
-        came = [f"[{MUTED}]{when(item['at'])} · " + {"itself": "by itself", "meaning": "by its meaning"}.get(
-                    item["by"], f"brought back by {escape(item['by'])}")
-                + (f" · {stirred(item['moved'])}" if item["moved"] else "") + f"[/]\n{escape(item['text'])}"
-                for item in state.get("remembered") or []]
-        self.main.query_one("#mind-remembered", Static).update(
-            "\n\n".join(came) or f"[{MUTED}]Nothing yet. A memory that comes back brings some of how it felt.[/]")
-        # what she has learned to react to: each cue, what it sets off now, how much getting over it holds
-        # back, and what taught it; then what set her off lately
-        by = {"cause": "what led to it", "option": "what she chose", "action": "what she did", "around": "around her"}
-        learned = [f"{escape(item['text'])}\n[{MUTED}]{by.get(item['source'], item['source'])}"
-                   + (f" · foresees {stirred(item['now'])}" if any(item["now"].values()) else "")
-                   + (f" · {round(100 * item['held'])}% held back here" if item["held"] else "")
-                   + (f" · met mostly without it {item['extinctions']}x" if item.get("extinctions") else "")
-                   + (f" · learned from: {escape(item['taught'])}" if item.get("taught") else "") + "[/]"
-                   for item in state.get("reactions") or []]
-
-        def reacting(item: dict) -> str:  # what it called for and what it measurably moved are not the same
-            called = stirred({n: v for n, v in item["predicted"].items() if abs(v) >= 0.005})
-            did = stirred({n: v for n, v in item["moved"].items() if abs(v) >= 0.005})
-            return (f"called for {called} · " if called else "") + f"moved her {did or 'nothing measurable'}"
-        lately = [f"[{MUTED}]{when(item['at'])} · lately: {item['by']} · {reacting(item)}[/]\n"
-                  f"{escape(item['text'])}" for item in (state.get("reacted") or [])[:3]]
-        self.main.query_one("#mind-reactions", Static).update(
-            "\n\n".join(learned + lately) or f"[{MUTED}]Nothing yet. What went well or badly teaches her what to "
-            f"expect from what led to it.[/]")
-
-        def about(names) -> str:
-            return escape(", ".join(names)) or f"[{MUTED}]nothing yet[/]"
-        put_off = "\n".join(f"- {escape(c['what'])} [{MUTED}]({when(c['at'])})[/]" for c in state["concerns"])
-        people = "\n".join(f"- {escape(p['name'])} [{MUTED}]({escape(p['pronoun'] or 'they')})[/] {escape(p['gist'] or '')}"
-                           for p in state.get("people") or [])
-        looked = state.get("looked")  # introspection: what she knows of herself, when she last looked
-        self.main.query_one("#mind-self", Static).update(
-            f"[{MUTED}]What she knows about herself[/] "
-            + (escape(state.get("self_view") or "") or f"[{MUTED}]nothing yet: her sleep learns it from her days[/]")
-            + f"\n[{MUTED}]Last looked inward[/] "
-            + ((when(looked["at"]) + (f" [{MUTED}]for[/] {escape(looked['about'])}" if looked.get("about") else ""))
-               if looked else f"[{MUTED}]never yet[/]")
-            + f"\n[{MUTED}]Likes[/] {about(state['likes'])}\n[{MUTED}]Dislikes[/] {about(state['dislikes'])}"
-            + f"\n[{MUTED}]Feelings she named[/] "
-            + (escape(", ".join(f"{f['word']} ×{f['count']}" + ("" if f["standing"] == "hers" else " (not slept on yet)")
-                              for f in sorted(state["feelings"], key=lambda f: -f["count"])))
-               or f"[{MUTED}]none yet: she names them in her own words[/]")
-            + (f"\n[{MUTED}]Last she said[/] " + escape(f'"{said["text"]}" ({when(said["at"])})') if (said := max(
-                (one for f in state["feelings"] for one in f.get("said") or []), key=lambda one: one["at"], default=None))
-               else "")
-            + (f"\n[{MUTED}]Put off[/]\n{put_off}" if put_off else "")
-            + f"\n[{MUTED}]People she knows[/]\n" + (people or f"[{MUTED}]nobody yet[/]"))
-        fill(self.main.query_one("#way-table", DataTable),
-             [(way["name"], (cut(way["when"], 50), cut(way["then"], 70), way["source"], f"{way['strength']:.2f}"))
-              for way in state.get("ways") or []])
 
     # ============== Tools ==============
 
@@ -1592,8 +1407,6 @@ class Panel(App):
             self.action_tab("provider")
         elif button == "p-save":
             self.save_provider()
-        elif button == "e-save":
-            self.save_recall()
         elif button == "p-claude-refresh":
             self.notify("Asking Claude Code…")
             self.load_claude(refresh=True)
@@ -1642,17 +1455,12 @@ class Panel(App):
             self.plugin_button(button)
         elif button and button.startswith("skill-"):
             self.skill_button(button)
-        elif button == "way-forget":
-            name = selected_key(self.main.query_one("#way-table", DataTable))
-            if name and self.call(lambda c: c.forget_way(name), done="She no longer does that.") is not None:
-                self.load_mind()
 
     def clear_session(self) -> None:
         app, session = self.app_id, selected_key(self.main.query_one("#sessions", DataTable))
         if app and session:
-            self.push_screen(Confirm(f"Clear the conversation {session} of {app}? Its history, its own "
-                                     "memory and what her long-term memory took from what was said are deleted; her mind's "
-                                     "memories stay.", "Clear"),
+            self.push_screen(Confirm(f"Clear the conversation {session} of {app}? Its history and its "
+                                     "own memory are deleted.", "Clear"),
                              lambda yes: yes and self.call(lambda c: c.clear_history(app, session),
                                                            done="Conversation cleared."))
 

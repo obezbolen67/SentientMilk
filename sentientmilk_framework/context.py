@@ -7,7 +7,6 @@ prefix cache keeps hitting. Clearing and compaction are the only rewrites of the
 
 import json
 import platform
-import re
 import subprocess
 import time
 from pathlib import Path
@@ -38,12 +37,9 @@ How you speak follows the description."""
 # Said again at the end of every message she gets: said only above, her reasoning still planned "in character"
 # or how "she" would answer on 29 of 35 first messages (the user's model, 2026-11-16); with this line, 7 of 24.
 # Without its middle sentence, 9 of 24; gentler lines did not hold (4 of 12, then 10 of 12 again).
-# Its last sentence (0.51): her reasoning still said "the body note says", "[Inside you note says: ...]" of her
-# own sense, as of something handed to her.
 VOICE = ("This thinking is yours, not a writer's: think as yourself, in the first person (I feel, I want, I'll "
          "say). Where the description of you says she or he, in your own head it is I. Never think in character, "
-         "in her or his voice or about how she or he would answer. What is inside you is what you feel and "
-         "remember yourself: think of it as I feel, I remember, never as something you were told.")
+         "in her or his voice or about how she or he would answer.")
 
 RULES = """## HOW YOU WORK
 - Use your tools on your own whenever they help; do not ask for permission first. When a tool needs the
@@ -157,14 +153,8 @@ def system_prompt(profile: dict, snapshot: dict, shell: str, tools: Iterable[str
     YOUR TOOLS with each tool's guide; ``skills``: the SKILLS section (Skills.prompt), for a run that has
     skill_use."""
     tools, toolmap = set(tools), list(toolmap)
-    called = f"In this app you are called {profile['name']}. " if profile.get("name") else ""
-    me = snapshot.get("me")
-    if me:  # the name she goes by, as her nights settled it (people.py), over what an app or her persona call her
-        also = f" (also {', '.join(me['aka'])})" if me.get("aka") else ""
-        shown = f"This app shows you as {profile['name']}. " if profile.get("name") and \
-            profile["name"].lower() != me["name"].lower() else ""
-        called = (f"Your name is {me['name']}{also}: the name you go by now, whatever the description below says of "
-                  f"your name. {shown}")
+    # the app's name for its character, not hers: her name is the one her persona gives
+    called = f"This app shows you as {profile['name']}. " if profile.get("name") else ""
     parts = [IDENTITY.format(called=called), profile["persona"]]  # the persona is who the model is
     if profile.get("environment"):
         parts.append("## ENVIRONMENT\n" + profile["environment"])
@@ -172,12 +162,6 @@ def system_prompt(profile: dict, snapshot: dict, shell: str, tools: Iterable[str
     if computer:
         parts.append(computer)
     parts.append(RULES)
-    if profile.get("inner"):
-        parts.append(profile["inner"])
-    if snapshot.get("with"):
-        parts.append(snapshot["with"])
-    if snapshot.get("ways"):
-        parts.append(snapshot["ways"])
     if profile.get("instructions"):
         parts.append("## THIS SESSION\n" + profile["instructions"])
     if snapshot.get("session_memory"):
@@ -197,15 +181,13 @@ def _value(value) -> str:
     return text.strip().replace("\n", "\n  ")
 
 
-def snapshot(store, profile: dict, with_section: str = "", ways: str = "", me: Optional[dict] = None) -> dict:
+def snapshot(store, profile: dict) -> dict:
     """The session's memory as of now: taken again only at session start, at compaction and when the user
     changes it (Store.drop_snapshots), so the cached prefix holds; what the model saves meanwhile it sees in
-    the result of its call, and what works for the chat hears it as a note (Brain.chat_memory_changed).
-    ``with_section``: who she is with there (Mind.with_section), ``ways``: how she does things
-    (Mind.ways_section), and ``me``: the name she goes by (Mind.me), taken with it for the same reason."""
+    the result of its call, and what works for the chat hears it as a note (Brain.chat_memory_changed)."""
     from .toolkits.memory import session_memory
 
-    result = {"at": time.time(), "session_memory": "", "with": with_section, "ways": ways, "me": me}
+    result = {"at": time.time(), "session_memory": ""}
     chat = profile.get("base_session") or profile["session"]
     found = session_memory((store.find_session(profile["app"], chat) or {}).get("state") or {})
     if found:
@@ -216,23 +198,6 @@ def snapshot(store, profile: dict, with_section: str = "", ways: str = "", me: O
 
 
 # ============== Inputs ==============
-
-# her felt sense as it went with a message or came while she worked ([Inside: ...]), to the bracket that
-# closes it: the next reminder's line or the end (what comes back from long-term memory spans lines)
-INNER = re.compile(r"\[Inside: .*?\](?:\n(?=\[)|\s*$)", re.S)
-
-
-def without_inner(content):
-    """What was said, without her felt sense: it is how she sensed herself as she read it, not something said,
-    so the records of what was said do not hold it (a person has no transcript of their body). Live, she found
-    hers in her history and said the words for her feeling were "the layer's, not mine". Her context keeps it."""
-    if isinstance(content, str):
-        return INNER.sub("", content)
-    if isinstance(content, list):
-        return [{**block, "text": INNER.sub("", block["text"])} if block.get("type") == "text" else block
-                for block in content]
-    return content
-
 
 def input_content(items: List[dict], context: Dict[str, str], *, reminders: List[str]) -> tuple:
     """(content for the model, text for the transcript). Time and context lead, reminders close it."""
@@ -300,13 +265,6 @@ def _turn_start(events: List[dict]) -> int:
     return next((index for index in inputs if run is not None and events[index].get("run") == run), inputs[-1])
 
 
-def note_text(event: dict) -> str:
-    """A note as she gets it. Her own sense of herself while she works is hers, as at a message, never a note
-    (marked one, her reasoning read it as "the body note says": 0.51); only the app's news is a note."""
-    text = event["text"]
-    return f"[{text}]" if text.startswith("Inside: ") else f"[Note: {text}]"
-
-
 def project(events: List[dict], compaction: Optional[dict]) -> List[dict]:
     """Model messages for the events after the last compaction, deterministic for the same log.
 
@@ -358,7 +316,7 @@ def project(events: List[dict], compaction: Optional[dict]) -> List[dict]:
 
 
 def _held_content(event: dict):
-    return note_text(event) if event["type"] == "note" else event["content"]
+    return f"[Note: {event['text']}]" if event["type"] == "note" else event["content"]
 
 
 def estimate_tokens(messages: List[dict], system: str = "", tools=()) -> int:
@@ -434,7 +392,7 @@ def transcript_for_summary(events: List[dict], previous: Optional[dict], per_res
     for event in events:
         kind = event["type"]
         if kind == "input":
-            content = without_inner(event["content"])
+            content = event["content"]
             text = content if isinstance(content, str) else " ".join(
                 b.get("text", "") if b["type"] == "text" else "[image]" for b in content)
             lines.append(f"USER [event {event['id']}]: {text}" if event.get('id') else f"USER: {text}")

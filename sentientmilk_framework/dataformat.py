@@ -1,5 +1,5 @@
-"""The shape of her data. Each database (brain, mind, long-term memory) is stamped with ``FORMAT`` (SQLite's
-user_version) when it is made, and opens only at that format. Data of another shape is brought to this one by a
+"""The shape of her data. The database is stamped with ``FORMAT`` (SQLite's user_version) when it is made, and
+opens only at that format. Data of another shape is brought to this one by a
 migration script, run once on the stopped brain (it lives in the git history of the change that needed it); the
 code here knows only the current shape. A change to any table's shape raises ``FORMAT`` and comes with its script.
 """

@@ -56,7 +56,7 @@ def test_a_turn_streams_the_reply_and_returns_valid_signals(brain):
     assert any(e["type"] == "signals" for e in result["events"])
     system = brain.provider.sent[0]["messages"][0]["content"]
     who = system.partition("## ENVIRONMENT")[0].strip()
-    assert who.startswith("## WHO YOU ARE\nIn this app you are called Milk.") and who.endswith("You are Milk.")
+    assert who.startswith("## WHO YOU ARE\nThis app shows you as Milk.") and who.endswith("You are Milk.")
     assert "not a role you play" in who and "first person" in who  # she thinks as herself, not about a character
     assert "A desktop character." in system and "Name:" not in system
     assert "brain" not in system.lower() and "As an AI" not in system  # nothing calls her something else

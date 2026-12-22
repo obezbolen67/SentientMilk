@@ -1,5 +1,8 @@
 # What her mind still lacks: the cognition backlog
 
+Written against the mind of 0.20 to 0.56, which left the code in 0.57 (git keeps it). Kept as the list of what a
+mind needs, for the new one being trained.
+
 Kept so there is always a list of what is left to build (the user, 2026-11-17: "make a todo plan and write down
 each aspect you found missing for cognitive functions, so we always have things that are left to develop").
 Each item: what people have, what she has now, what is missing, a first step. Priority: **P1** next, **P2**

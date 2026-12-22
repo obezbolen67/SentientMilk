@@ -1600,8 +1600,8 @@ class Browser:
     def _glance(self, tab: Tab):
         """A small grey picture of the tab's window (a pixel of it is GLANCE page pixels each way), to tell where
         the window changed; None when none can be taken (a minimized window paints nothing)."""
-        from PIL import Image
         import numpy
+        from PIL import Image
 
         if tab.held():
             return None

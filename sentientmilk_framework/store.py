@@ -10,7 +10,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional
 
 from . import dataformat
 
@@ -254,7 +254,7 @@ class Store:
 
     def clear_session(self, app: str, session: str) -> None:
         """Its history and state go; a ``rewound`` mark keeps its last event id, as a return to a message does
-        (SQLite gives a deleted top id out again, and her long-term memory takes in only ids past what it saw)."""
+        (SQLite gives a deleted top id out again, and an id must never name two messages)."""
         with self._db() as db:
             first, last = db.execute("SELECT MIN(id), MAX(id) FROM events WHERE app = ? AND session = ?",
                                      (app, session)).fetchone()
@@ -386,12 +386,6 @@ class Store:
         with self._db() as db:
             return _run(db.execute(f"SELECT {_RUN_COLUMNS} FROM runs WHERE id = ?", (run,)).fetchone())
 
-    def child_runs(self, run: int) -> List[dict]:
-        """The runs a run started (its helpers, its tasks), the oldest first."""
-        with self._db() as db:
-            return [_run(row) for row in db.execute(f"SELECT {_RUN_COLUMNS} FROM runs WHERE parent = ? ORDER BY id",
-                                                    (run,))]
-
     def runs(self, app: Optional[str] = None, kind: Optional[str] = None, statuses: Optional[tuple] = None,
              limit: int = 100, session: Optional[str] = None) -> List[dict]:
         """The newest first."""
@@ -478,19 +472,6 @@ class Store:
             db.execute("UPDATE runs SET options = ? WHERE id = ?", (dump(options), run))
         return options
 
-    def own_tasks(self, app: Optional[str] = None, statuses: Optional[tuple] = None) -> List[dict]:
-        """Her own tasks (a thought of hers started them: their options say ``own``), the newest first."""
-        query, params = f"SELECT {_RUN_COLUMNS} FROM runs WHERE kind = 'task' AND json_extract(options, '$.own') " \
-                        "IS NOT NULL", []
-        if app:
-            query += " AND app = ?"
-            params.append(app)
-        if statuses:
-            query += f" AND status IN ({','.join('?' * len(statuses))})"
-            params += list(statuses)
-        with self._db() as db:
-            return [_run(row) for row in db.execute(query + " ORDER BY id DESC", params)]
-
     def update_run(self, run: int, **fields: Any) -> None:
         columns = {key: dump(value) if key in ("options", "result", "error", "usage") else value
                    for key, value in fields.items()}
@@ -520,19 +501,6 @@ class Store:
         with self._db() as db:
             rows = db.execute(f"SELECT {', '.join(JOB_KEYS)} FROM jobs WHERE app = ? AND (ended IS NULL OR ended >= ?) "
                               "ORDER BY id DESC LIMIT ?", (app, since, limit)).fetchall()
-        return [dict(zip(JOB_KEYS, row)) for row in rows]
-
-    def run_jobs(self, run: int) -> List[dict]:
-        """The jobs a run started, the oldest first."""
-        with self._db() as db:
-            rows = db.execute(f"SELECT {', '.join(JOB_KEYS)} FROM jobs WHERE run = ? ORDER BY id", (run,)).fetchall()
-        return [dict(zip(JOB_KEYS, row)) for row in rows]
-
-    def active_jobs(self, app: Optional[str] = None) -> List[dict]:
-        """The jobs still running (an app's, or every app's), the oldest first."""
-        with self._db() as db:
-            rows = db.execute(f"SELECT {', '.join(JOB_KEYS)} FROM jobs WHERE status IN ('running', 'stopping') "
-                              + ("AND app = ? " if app else "") + "ORDER BY id", (app,) if app else ()).fetchall()
         return [dict(zip(JOB_KEYS, row)) for row in rows]
 
     def update_job(self, job: int, **fields: Any) -> None:
@@ -725,8 +693,3 @@ class Store:
             params = [app, *sessions]
         with self._db() as db:
             db.execute(query, params)
-
-    def last_events(self) -> Dict[Tuple[str, str], int]:
-        """The newest event id of every session: what her long-term memory has yet to take in (recall.py)."""
-        with self._db() as db:
-            return {(a, s): i for a, s, i in db.execute("SELECT app, session, MAX(id) FROM events GROUP BY app, session")}

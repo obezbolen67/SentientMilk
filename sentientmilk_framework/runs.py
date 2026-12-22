@@ -208,13 +208,11 @@ class Runs:
     def start_task(self, app: str, parent_session: Optional[str], goal: str, *, toolkits: Optional[list] = None,
                    verify: bool = False, allow: Optional[list] = None, context: str = "compact",
                    max_steps: Optional[int] = None, parent: Optional[int] = None, cwd: Optional[str] = None,
-                   quiet: bool = False, own: Optional[dict] = None) -> int:
-        """``own``: a thought of hers started it, nobody asked (what she wanted, what, the thought and its
-        episode): what she does on her own is hers, wherever she was (mind/life.py)."""
+                   quiet: bool = False) -> int:
         if context not in ("compact", "reset"):
             raise ValueError("context must be compact or reset")
         options = {"goal": goal, "parent_session": parent_session, "verify": verify, "context_mode": context,
-                   **({"quiet": True} if quiet else {}), **({"own": own} if own else {}),
+                   **({"quiet": True} if quiet else {}),
                    "input": [{"type": "text", "text": goal}],
                    # a task reports in words: no face to show (told the app's signals, its report
                    # kept the line: the Tasks panel showed {"expression": ...} as how it went)
@@ -360,7 +358,7 @@ class Runs:
             run = self.store.run(run_id)
             if not run or run["status"] in TERMINAL or run["options"].get("sealed"):  # sealed: it is ending
                 raise BrainError("ended", "This turn has ended; send the message as a new turn", http_status=409)
-            batch = {"id": secrets.token_hex(12), "at": time.time(), "count": len(items), "user": refuse_approvals}
+            batch = {"id": secrets.token_hex(12), "at": time.time(), "count": len(items)}
             self.store.update_run_options(run_id, lambda options: {
                 **options, "steer_batches": options.get("steer_batches", []) + [batch],
                 "steer": options.get("steer", []) + items})
@@ -397,11 +395,6 @@ class Runs:
             reminders.append(signal_format.OPTIONAL_REPLY)
         items = self.brain.skills.expand(mentions.resolve(self.brain, run["app"], run["session"], options["input"]))
         content, display = context.input_content(items, options.get("context") or {}, reminders=reminders)
-        # what comes back from past chats (recall.py) and what she feels and decides as she reads it: in the
-        # message for her, never in what is shown
-        inner = self.brain.mind.before(run, profile, display, sum(item["type"] == "image" for item in items))
-        if inner:
-            content, display = context.input_content(items, options.get("context") or {}, reminders=[inner] + reminders)
         logged = self.store.add_event(run["app"], run["session"], run["id"], "input",
                                       {"content": content, "display": display, "origin": f"run:{run['id']}",
                                        "memory": self._chat_memory(run), **_stored(items)},
@@ -433,19 +426,14 @@ class Runs:
     def _log_steer(self, run, items, batch, emit):
         items = self.brain.skills.expand(mentions.resolve(self.brain, run["app"], run["session"], items))
         content, display = context.input_content(items, {}, reminders=[])
-        # the user's words reach her body as well as her cortex, as a turn's first message does
-        inner = batch["user"] and self.brain.mind.heard(
-            run, self.brain.profile(run["app"], run["session"], run["options"].get("profile")), display,
-            sum(item["type"] == "image" for item in items), source=batch["id"])
-        if inner:
-            content, display = context.input_content(items, {}, reminders=[inner])
+
         def consumed(options):
             remaining = [b for b in options.get("steer_batches", []) if b["id"] != batch["id"]]
             return {**options, "steer": options["steer"][batch["count"]:], "steer_batches": remaining}
 
         logged = self.store.add_event(run["app"], run["session"], run["id"], "input",
-                                      {"content": content, "display": display, "sources": [batch],
-                                       "memory": self._chat_memory(run), **_stored(items)},
+                                      {"content": content, "display": display, "memory": self._chat_memory(run),
+                                       **_stored(items)},
                                       change_options=consumed)
         emit({"type": "steered", "text": display or "", "id": logged["id"]})
         return logged
@@ -567,7 +555,7 @@ class Runs:
             future = self._questions.pop(key, None)
             if future and not future.done():
                 future.set_result({"action": "cancel", "content": None})
-        if run["kind"] == "task" and not run["options"].get("quiet"):  # quiet: a return stopped it, or it was her own
+        if run["kind"] == "task" and not run["options"].get("quiet"):  # quiet: a return stopped it
             options, result = run["options"], run["result"] or {}
             parent = options.get("parent_session")
             message = (run["error"] or {}).get("message", "")
@@ -596,11 +584,6 @@ class Runs:
                                   'schedule': pending['schedule'], 'session': run['session']})
                 self.brain.scheduler.wake()  # the brain starts it itself for an app that does not call back
         self.brain.agents.run_ended(run)
-        try:
-            self.brain.mind.after(run)
-        except Exception:
-            logger.exception("Her mind could not take in how run %s went", run["id"])
-        self.brain.recall.wake()  # what was just said becomes part of her long-term memory
 
     def recover(self) -> None:
         waiting_reviewers = self.store.runs(kind="subagent", statuses=("input_required",), limit=1000)
