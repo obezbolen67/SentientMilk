@@ -4,13 +4,14 @@ A plugin is a folder with a ``plugin.json``:
 
     {"name": "github", "version": "1.0.0",
      "description": "GitHub: repositories, code, issues, pull requests and Actions.",
-     "toolkits": ["tools.py"],
+     "toolkits": ["tools.py"], "lactea": "app.py",
      "mcp": {"servers": {"search": {"command": "search-server", "env": {"TOKEN": "${token}"}}}},
      "settings": {"token": {"label": "Token", "secret": true, "env": ["GITHUB_TOKEN"], "help": "..."}}}
 
 - ``toolkits``: Python files of the folder, each defining ``TOOLKIT`` (a ``Toolkit``) or ``TOOLKITS`` (a list),
   under the toolkit contract (``toolkits/__init__.py``). The folder is a package: files import each other with
   ``from . import helpers``. A tool reads its plugin's settings with ``ctx.brain.plugins.settings(name)``.
+- ``lactea``: a Python file of the folder defining ``APP``, an app on her device (lactea/__init__.py).
 - ``mcp``: MCP servers the plugin runs, as in mcp.json. ``${key}`` takes the plugin's setting; other
   ``${NAME}`` are environment variables, as in mcp.json. A server is toolkit ``mcp:<plugin>`` when it is named
   like the plugin, otherwise ``mcp:<plugin>-<server>``; the user's mcp.json wins a name both use.
@@ -52,6 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from ..lactea import App
 from ..toolkits import Toolkit, builtin
 
 logger = logging.getLogger(__name__)
@@ -73,6 +75,7 @@ class Plugin:
     builtin: bool
     manifest: dict = field(default_factory=dict)
     toolkits: Dict[str, Toolkit] = field(default_factory=dict)
+    app: Optional[App] = None  # on her device
     error: str = ""
     single_file: bool = False  # an old <home>/toolkits/*.py
     fingerprint: str = ""  # of its files: what the user trusted
@@ -105,6 +108,9 @@ def read_manifest(folder: Path) -> dict:
     if not isinstance(files, list) or not all(isinstance(name, str) and _inside(folder, name) and name.endswith(".py")
                                               for name in files):
         raise ValueError(f"{MANIFEST}: toolkits must list .py files inside the plugin's folder")
+    app = manifest.get("lactea")
+    if app is not None and not (isinstance(app, str) and app.endswith(".py") and _inside(folder, app)):
+        raise ValueError(f"{MANIFEST}: lactea must name a .py file inside the plugin's folder")
     if "mcp" in manifest:
         manifest["mcp"] = validate_mcp(manifest["mcp"])
     settings = manifest.get("settings", {})
@@ -182,7 +188,9 @@ class Plugins:
                 if plugin.name in found:
                     raise ValueError(f"a plugin named {plugin.name} is loaded already")
                 plugin.toolkits = self._import(plugin, taken)
+                plugin.app = self._app_of(plugin)
             except Exception as exc:
+                plugin.toolkits, plugin.app = {}, None
                 plugin.error = f"{type(exc).__name__}: {exc}" if not isinstance(exc, ValueError) else str(exc)
                 logger.error("Plugin %s was skipped: %s", folder, plugin.error)
             found.setdefault(plugin.name, plugin)
@@ -210,7 +218,7 @@ class Plugins:
             spec.loader.exec_module(module)
             modules = [module]
         else:
-            package = f"{__name__}.{plugin.path.name}" if plugin.builtin else f"sentientmilk_plugins.{plugin.name}"
+            package = self._package(plugin)
             if not plugin.builtin:  # the user's folder as a package of its own, freshly imported
                 for loaded in [name for name in sys.modules if name == package or name.startswith(package + ".")]:
                     del sys.modules[loaded]
@@ -219,8 +227,7 @@ class Plugins:
                 spec = importlib.machinery.ModuleSpec(package, None, is_package=True)
                 spec.submodule_search_locations = [str(plugin.path)]
                 sys.modules[package] = importlib.util.module_from_spec(spec)
-            modules = [importlib.import_module(f"{package}.{Path(name).with_suffix('').as_posix().replace('/', '.')}")
-                       for name in plugin.manifest.get("toolkits", [])]
+            modules = [self._module(plugin, name) for name in plugin.manifest.get("toolkits", [])]
         kits = {}
         for module in modules:
             for kit in _toolkits_of(module):
@@ -228,6 +235,25 @@ class Plugins:
                     raise ValueError(f"toolkit name {kit.name!r} is taken: give the toolkit another name")
                 kits[kit.name] = kit
         return kits
+
+    @staticmethod
+    def _package(plugin: Plugin) -> str:
+        return f"{__name__}.{plugin.path.name}" if plugin.builtin else f"sentientmilk_plugins.{plugin.name}"
+
+    def _module(self, plugin: Plugin, name: str):
+        return importlib.import_module(f"{self._package(plugin)}.{Path(name).with_suffix('').as_posix().replace('/', '.')}")
+
+    def _app_of(self, plugin: Plugin) -> Optional[App]:
+        """The app the plugin puts on her device; after _import, which made its package."""
+        name = plugin.manifest.get("lactea")
+        if name is None:
+            return None
+        app = getattr(self._module(plugin, name), "APP", None)
+        if not isinstance(app, App):
+            raise TypeError(f"{name} must define APP (a sentientmilk_framework.lactea.App)")
+        app.name = plugin.name
+        app.check()
+        return app
 
     # ============== What the brain uses ==============
 
@@ -248,6 +274,12 @@ class Plugins:
             plugins = list(self._plugins.values())
         return {name: kit if self.trusted(plugin.name) else _asking(kit)
                 for plugin in plugins if self.enabled(plugin.name) for name, kit in plugin.toolkits.items()}
+
+    def apps(self) -> Dict[str, App]:
+        """The apps on her device, by name (their plugin's): those of the plugins that are on."""
+        with self._lock:
+            plugins = list(self._plugins.values())
+        return {plugin.name: plugin.app for plugin in plugins if plugin.app and self.enabled(plugin.name)}
 
     def installed(self) -> Dict[str, str]:
         """Toolkit name -> the plugin the user installed that brings it (built-in plugins are not "installed")."""
@@ -321,7 +353,8 @@ class Plugins:
                            "path": str(plugin.path), "enabled": self.enabled(plugin.name), "error": plugin.error,
                            "trusted": self.trusted(plugin.name), "source": state.get(plugin.name, {}).get("source", ""),
                            "toolkits": list(plugin.toolkits), "tools": sum(len(k.tools) for k in plugin.toolkits.values()),
-                           "mcp": sorted(plugin.servers), "settings": settings})
+                           "mcp": sorted(plugin.servers), "settings": settings,
+                           "app": plugin.app.title if plugin.app else ""})
         return listed
 
     def info(self, name: str) -> dict:

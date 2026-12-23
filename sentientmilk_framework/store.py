@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS file_versions (
     at REAL NOT NULL, UNIQUE (app, session, key, since)
 );
 CREATE INDEX IF NOT EXISTS file_versions_by_chat ON file_versions(app, chat);
+CREATE TABLE IF NOT EXISTS device_records (
+    app TEXT NOT NULL, collection TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, at REAL NOT NULL,
+    PRIMARY KEY (app, collection, id)
+);
 """
 NOTIFICATION_DAYS = 7
 NOTIFICATIONS_PER_APP = 1000
@@ -684,6 +688,32 @@ class Store:
     def last_notification(self, app: str) -> int:
         with self._db() as db:
             return db.execute("SELECT COALESCE(MAX(id), 0) FROM notifications WHERE app = ?", (app,)).fetchone()[0]
+
+    # ============== Lactea: her device ==============
+
+    def device_record(self, app: str, collection: str, id: str) -> Optional[dict]:
+        with self._db() as db:
+            row = db.execute("SELECT data FROM device_records WHERE app = ? AND collection = ? AND id = ?",
+                             (app, collection, id)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def put_device_record(self, app: str, collection: str, id: str, data: dict) -> None:
+        with self._db() as db:
+            db.execute("INSERT INTO device_records(app, collection, id, data, at) VALUES (?, ?, ?, ?, ?) "
+                       "ON CONFLICT(app, collection, id) DO UPDATE SET data = excluded.data, at = excluded.at",
+                       (app, collection, id, dump(data), time.time()))
+
+    def delete_device_record(self, app: str, collection: str, id: str) -> bool:
+        with self._db() as db:
+            return db.execute("DELETE FROM device_records WHERE app = ? AND collection = ? AND id = ?",
+                              (app, collection, id)).rowcount > 0
+
+    def device_records(self, app: str, collection: str) -> List[tuple]:
+        """(id, data, at), the oldest change first."""
+        with self._db() as db:
+            rows = db.execute("SELECT id, data, at FROM device_records WHERE app = ? AND collection = ? ORDER BY at, id",
+                              (app, collection)).fetchall()
+        return [(id, json.loads(data), at) for id, data, at in rows]
 
     # ============== Sessions' memory ==============
 

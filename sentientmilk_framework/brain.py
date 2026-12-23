@@ -24,6 +24,7 @@ from .claude_provider import ClaudeCodeProvider
 from .claudecode import ClaudeCode
 from .config import BrainConfig, validate_rules, validate_setting
 from .exceptions import BrainError
+from .lactea.device import Device
 from .loop import ACTIVE, Toolset, build_toolset
 from .mcp_host import McpHost
 from .plugins import Plugins
@@ -149,6 +150,7 @@ class Brain:
         self.plugins = Plugins(self.home)
         self.skills = Skills(self.home / "skills")
         self.mcp = McpHost(self)
+        self.device = Device(self)  # Lactea, hers: its apps are plugins
         self.runs = Runs(self)
         self.agents = Agents(self)
         self.claude = ClaudeCode(self)  # the user's Claude Code: her super agents', and hers when she thinks with it
@@ -283,6 +285,7 @@ class Brain:
             "model": (values["provider"] == "api" and settings.get("model")) or values["model"],
             "light_model": values["light_model"],
             "context_window": self.context_window(), "callbacks": bool(declaration.get("callbacks")),
+            "lactea": self.device.overview() if "lactea" in toolkits else "",
             "super": self.superagents.label() if self.superagents.ready() else "",  # its agents can be Claude
         }
 

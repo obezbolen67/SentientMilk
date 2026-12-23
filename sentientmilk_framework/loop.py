@@ -422,6 +422,8 @@ class Loop:
                     shown = tool_.seen(self.brain, run, arguments)
                 except Exception:
                     logger.exception("How %s looks to its rules", name)
+            if tool_.policy_for:
+                tool_ = replace(tool_, policy=tool_.policy_for(self.brain, arguments))
             decision = permissions.decide(tool_, shown, profile["rules"], profile.get("cwd"))
             must_ask = decision == "always"  # an "always allow" is this once, and apps may not answer for the user
             decision = "ask" if must_ask else decision

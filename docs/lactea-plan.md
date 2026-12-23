@@ -53,7 +53,7 @@ the user use the same thing. MilkChan draws the blocks an app's screen is made o
 Action(name, about, do, values={}, ask=False, undone=False)   # do(ctx, **values) -> str | Screen; values: {name: description or schema}, "?" at the end of a name = optional
 Kind(name, title, about, important=False)
 Screen(title, blocks)                                          # blocks: list of {"kind": ...}
-App(name, title, icon, about, open, actions=[], kinds=[], check=None, every=None, hears={})   # open(ctx, place) -> Screen
+App(title, icon, about, open, actions=[], kinds=[], check=None, every=None, hears={})   # open(ctx, place) -> Screen
 AppContext: .app .records .settings .by ("her" | "user") .host .session .now, .notify(kind, title, text, place="", thread="", at=None)
 Records: get(id, collection=""), put(id, data, collection=""), delete(id, collection=""), all(collection="") -> [(id, data, at)]
 Device: apps() -> {name: App}, open(app, place, who) -> Screen, do(app, action, values, who) -> str | Screen, overview() -> str
@@ -69,7 +69,7 @@ Device: apps() -> {name: App}, open(app, place, who) -> Screen, do(app, action, 
 - An app's error is a `ToolError` that names the app. Unknown app, action or value: the reply lists what there is.
 - Her overview: the guide of `lactea_do`, one line per app with its actions, built from what apps declare.
 
-- [ ] Tests, `tests/test_lactea.py`: `test_an_app_is_a_folder_and_both_sides_use_it`, `test_her_overview_lists_what_apps_declare`,
+- [x] Tests, `tests/test_lactea.py`: `test_an_app_is_a_folder_and_both_sides_use_it`, `test_her_overview_lists_what_apps_declare`,
   `test_an_action_that_asks_asks_and_one_that_does_not_runs`, `test_an_untrusted_apps_actions_always_ask`,
   `test_a_broken_app_says_so_and_the_others_work`, `test_an_apps_records_are_its_own`, `test_a_wrong_call_reads_what_there_is`,
   `test_every_kind_of_block_reads_as_text`. Run, see them fail, implement, see them pass, commit.
