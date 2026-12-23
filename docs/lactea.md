@@ -1,6 +1,6 @@
 # Lactea: design
 
-Date: 2026-12-23. Status: **built** (SentientMilk 0.60, MilkChan 1.6), the user's go-ahead 2026-12-23.
+Date: 2026-12-23. Status: **built** (SentientMilk 0.60, MilkChan 1.6; the phone 0.61, 1.7), the user's go-ahead 2026-12-23.
 Covers SentientMilk (the device itself) and MilkChan (the window that shows it).
 
 "My call" marks a choice nobody asked for, which can be changed.
@@ -135,9 +135,22 @@ takes it over and decides what it is worth. Nothing else has to change.
 
 ## 6. The window
 
-MilkChan shows Lactea in a window of its own in its pixel look, opened from her menu and the chat window: lock screen, home
-screen with icons and counts, and the apps. The user can do there whatever she can. While it is open it follows what
-she does. The window knows kinds of blocks, never apps, so an app she writes has a screen at once.
+A phone on the desktop, in MilkChan's pixel look (1.7): a body one moves it by, a power key, a lock screen, a home screen
+with coloured icons, notifications pulled down from the top or dropping in, the open apps side by side. The wallpaper is the
+Milky Way over a district of panel flats, at the hour it is. The mouse is a finger: lists are dragged and run on, a card is
+pushed aside, a month or a picture is turned with a swipe, a swipe from the left edge is back. Every gesture has a press and
+a key that do the same, and with Windows' animation effects off nothing moves.
+
+An app stays open as it was left. A sheet one writes on (a note) is saved as one leaves it; a form with something typed is
+asked about; what takes something away asks first. It reads again when something changed, so it shows what she does. The
+window knows kinds of blocks, never apps, so an app she writes has a screen at once.
+
+The user's screens and hers differ where a phone and a text do (`ctx.by`): the user gets a month with the chosen day's plan,
+"Tomorrow, 17:00", a page to write on, albums; she gets the same data in as few words as before. What only says how a block
+is drawn (icon, grid, look, tone, earlier, later) is not in her text.
+
+In MilkChan: lactea_window.py (the phone), lactea_app.py (an open app and its trail of screens), lactea_blocks.py (the kinds),
+lactea_phone.py (what they are drawn with), lactea_touch.py (the finger).
 
 ## 7. Order, and how it is checked
 

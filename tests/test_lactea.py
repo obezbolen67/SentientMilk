@@ -645,11 +645,44 @@ def test_the_calendar_shows_days_and_months(brain, device):
     assert "Dentist" in screen
     brain.client.lactea_do("calendar", "change", {"entry": entry["id"], "title": "Doctor", "when": entry["spec"]})
     brain.client.lactea_do("calendar", "change", {"entry": entry["id"], "on": False})
-    assert "Doctor - paused" in shown(brain, "calendar")[1]
+    assert "Doctor - Paused" in shown(brain, "calendar")[1]
+    assert "Doctor - paused" in blocks.text(device.open("calendar").blocks)  # to her
     brain.client.lactea_do("calendar", "delete", {"entry": entry["id"]})
     for wrong in ("month/13", "day/soon", f"entry/{entry['id']}", "nowhere"):
         with pytest.raises(BrainError):
             brain.client.lactea_open("calendar", wrong)
+
+
+def test_the_users_screens_are_a_phones_and_hers_stay_words(brain, device):
+    """What only says how a screen is drawn is not in her text, and she is not told times as a person says them."""
+    from datetime import datetime, timedelta
+
+    brain.brain.scheduler.stop()
+    tomorrow = (datetime.now() + timedelta(days=1)).replace(hour=17, minute=0, second=0, microsecond=0)
+    for when, title in ((tomorrow.isoformat(), "Dentist"), ("0 9 * * 1-5", "News"), ("30 8 * * 1,6", "Gym"), ("every 6h", "Cam"),
+                        ("0 9 1 * *", "Rent")):
+        brain.client.lactea_do("calendar", "add", {"when": when, "title": title})
+    screen, text = shown(brain, "calendar")
+    month = screen["blocks"][0]
+    assert month["day"] == f"{datetime.now():%Y-%m-%d}" and month["earlier"] and month["later"]
+    assert "Dentist - Tomorrow, 17:00" in text and screen["blocks"][-1]["items"][0]["tone"] == "main"
+    said = {title: shown(brain, "calendar", f"entry/{number}")[0]["blocks"][0]["items"][0]["note"].split(". ")[0]
+            for number, title in enumerate(("Dentist", "News", "Gym", "Cam", "Rent"), 1)}
+    assert said == {"Dentist": "Once", "News": "Weekdays at 09:00", "Gym": "Mondays, Saturdays at 08:30", "Cam": "Every 6 hours",
+                    "Rent": "0 9 1 * *"}
+    when = shown(brain, "calendar", "new")[0]["blocks"][0]["items"][1]
+    assert when["kind"] == "when" and datetime.fromisoformat(when["value"]) > datetime.now() - timedelta(minutes=1)
+    hers = blocks.text(device.open("calendar").blocks)
+    assert "Tomorrow" not in hers and f"{tomorrow:%Y-%m-%d} 17:00" in hers
+    for app in ("calendar", "notes", "keys", "gallery", "settings"):
+        for word in ("icon", "tone", "grid", "look"):
+            assert word not in blocks.text(device.open(app).blocks).lower().split(), (app, word)
+
+
+def test_a_note_without_a_title_is_named_by_its_first_line(brain, device):
+    assert "Buy tape" in device.do("notes", "new", {"text": "\n Buy tape\nand glue"})
+    with pytest.raises(ToolError, match="empty"):
+        device.do("notes", "new", {"text": "  "})
 
 
 def test_going_back_names_what_stays(brain, device):
@@ -745,6 +778,22 @@ def test_every_source_leaves_a_link_and_she_opens_one(brain, device):
     time.sleep(0.3)
     assert len(brain.store.device_records("gallery", "")) == 4 and "from lactea_open" not in shown(brain, "gallery")[1]
     assert "blue.png" in shown_find(brain, "blue") and "blue.png" not in shown_find(brain, "snap")
+
+
+def test_pictures_lead_to_those_beside_them(brain, device):
+    for color in ("red", "green", "blue"):
+        brain.provider.replies += ["ok"]
+        brain.client.turn("milk", "main", color, image=photo(color))
+    wait_for(lambda: device.open("gallery").blocks[1]["items"])
+    album = shown(brain, "gallery")[0]["blocks"][1]
+    assert album["grid"] == 2 and len(album["items"]) == 1
+    rows = shown(brain, "gallery", album["items"][0]["place"])[0]["blocks"][0]["items"]
+    seen, place = [], rows[0]["place"]
+    while place:
+        seen.append(place)
+        place = shown(brain, "gallery", place)[0]["blocks"][0].get("earlier")
+    assert seen == [row["place"] for row in rows] and len(seen) == 3
+    assert "later" not in shown(brain, "gallery", seen[0])[0]["blocks"][0]
 
 
 def shown_find(brain, words):

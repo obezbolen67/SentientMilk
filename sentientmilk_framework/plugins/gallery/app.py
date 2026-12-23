@@ -15,7 +15,7 @@ from sentientmilk_framework.lactea.device import ago
 from sentientmilk_framework.toolkits import ToolError
 
 PAGE = 60  # pictures on a screen; the rest a press away
-THUMB = (176, 132)
+THUMB = (360, 270)
 _writing = threading.Lock()  # what comes and what the check drops
 
 
@@ -111,7 +111,9 @@ def _chat(ctx, place: dict) -> str:
 
 
 def _source(ctx, place: dict) -> str:
-    return ctx.say("the user", "you") if place["source"] == USER else place["source"]
+    if place["source"] == USER:
+        return ctx.say("the user", "you")
+    return ctx.say(place["source"], place["source"].replace("_", " "))  # a tool's name, readable
 
 
 def _name(place: dict) -> str:
@@ -152,24 +154,27 @@ def look(ctx, place):
     pictures = _pictures(ctx)
     if not place:
         return Screen("Gallery", [
-            {"type": "fields", "action": "find", "button": "Find", "items": [{"name": "words", "label": "Find"}]},
-            {"type": "rows", "items": _groups(ctx, pictures)}])
+            {"type": "fields", "look": "search", "action": "find", "button": "Find", "items": [{"name": "words", "label": "Find"}]},
+            {"type": "rows", "grid": 2, "items": _groups(ctx, pictures)}])
     id, _, start = where.partition("/")
     if kind not in ("from", "picture") or id not in pictures or (start and not start.isdigit()):
         raise ToolError(f"Gallery has no place {place!r}: its screens name the places, picture/<id> and from/<id>.")
     places = pictures[id]
     first = places[0]
+    rows = [item for item in _newest(pictures) if _group(item[1][0]) == _group(first)]
     if kind == "picture":
+        at = next(number for number, (other, _) in enumerate(rows) if other == id)
+        beside = {name: f"picture/{rows[number][0]}" for name, number in (("later", at - 1), ("earlier", at + 1))
+                  if 0 <= number < len(rows)}
         return Screen(Path(first["path"]).name or "Picture", [
-            {"type": "picture", "url": _url(ctx, places), "caption": " ".join(first["about"].split())},
+            {"type": "picture", "url": _url(ctx, places), "caption": " ".join(first["about"].split()), **beside},
             {"type": "facts", "items": [
                 ["From", _source(ctx, first)], ["Chat", _chat(ctx, first)], ["When", ago(first["at"], ctx.now)],
                 *([["File", first["path"]]] if first["path"] else []),
                 *([["Seen", f"{len(places)} times"]] if len(places) > 1 else [])]}])
-    rows = [item for item in _newest(pictures) if _group(item[1][0]) == _group(first)]
     start = int(start or 0)
     return Screen(f"{_chat(ctx, first)}, from {_source(ctx, first)}", [
-        {"type": "rows", "items": [_row(ctx, *item) for item in rows[start:start + PAGE]]},
+        {"type": "rows", "grid": 3, "items": [_row(ctx, *item) for item in rows[start:start + PAGE]]},
         *([{"type": "buttons", "items": [{"label": f"Earlier ones ({len(rows) - start - PAGE})", "place": f"from/{id}/{start + PAGE}"}]}]
           if len(rows) > start + PAGE else [])])
 
@@ -185,10 +190,10 @@ def find(ctx, words):
     if not rows:  # the words are those it came with, not what it shows: what there is says more than nothing
         return Screen(f"Pictures with {words!r}", [
             {"type": "text", "text": "None came with all of these words. The newest there are:"},
-            {"type": "rows", "items": _groups(ctx, _pictures(ctx))[:PAGE]}])
+            {"type": "rows", "grid": 2, "items": _groups(ctx, _pictures(ctx))[:PAGE]}])
     more = len(rows) - PAGE
     return Screen(f"Pictures with {words!r}", [
-        {"type": "rows", "items": [row for row in rows if row]},
+        {"type": "rows", "grid": 2, "items": [row for row in rows if row]},
         *([{"type": "text", "text": f"And {more} older ones: more words find fewer."}] if more > 0 else [])])
 
 

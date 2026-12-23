@@ -64,17 +64,17 @@ def look(ctx, place):
     if kind == "login":
         login = _login(ctx, name)
         values = {"login": name}
+        facts = {"type": "facts", "items": [["Site", login["site"]], ["Username", login["username"]], ["Whose", ctx.whose(login["by"])],
+                                            ["Password", "kept, never shown to " + ctx.say("you", "her")]]}
+        away = {"type": "buttons", "items": [{"label": "Delete", "action": "delete", "values": values, "tone": "bad"}]}
+        if ctx.by == HER:
+            return Screen(name, [facts, away])
         return Screen(name, [
-            {"type": "facts", "items": [["Site", login["site"]], ["Username", login["username"]], ["Whose", ctx.whose(login["by"])],
-                                        ["Password", "kept, never shown to " + ctx.say("you", "her")]]},
-            *([{"type": "fields", "action": "change", "button": "Save", "values": values, "items": [
+            facts, {"type": "buttons", "items": [{"label": "Show the password", "action": "show", "values": values}]},
+            {"type": "fields", "title": "Change it", "action": "change", "button": "Save", "values": values, "items": [
                 {"name": "site", "label": "Site", "value": login["site"], "note": WHERE},
                 {"name": "username", "label": "Username", "value": login["username"]},
-                {"name": "password", "label": "Password", "kind": "secret", "note": "Empty keeps the one there is"}]}]
-              if ctx.by == USER else []),
-            {"type": "buttons", "items": [
-                *([{"label": "Show the password", "action": "show", "values": values}] if ctx.by == USER else []),
-                {"label": "Delete", "action": "delete", "values": values, "tone": "bad"}]}])
+                {"name": "password", "label": "Password", "kind": "secret", "note": "Empty keeps the one there is"}]}, away])
     if place == "new" and ctx.by == USER:
         return Screen("New login", [{"type": "fields", "action": "add", "button": "Add", "items": [
             {"name": "login", "label": "Name", "note": "What she calls it, e.g. github"},
@@ -83,11 +83,11 @@ def look(ctx, place):
     if place:
         raise ToolError("Keys has the places login/<name>" + (" and new." if ctx.by == USER else "."))
     return Screen("Keys", [
-        *([{"type": "buttons", "items": [{"label": "New login", "place": "new"}]}] if ctx.by == USER else []),
+        *([{"type": "buttons", "items": [{"label": "New login", "place": "new", "tone": "main"}]}] if ctx.by == USER else []),
         {"type": "note", "text": ctx.say("You sign in with these by name. The user adds and changes them, in Lactea's window.",
                                          "She signs in with these, each on its own site only, and never sees a password.")},
         {"type": "rows", "items": [{"title": name, "note": f"{login['username']} on {login['site']}", "time": ago(at, ctx.now),
-                                    "mark": ctx.whose(login["by"]), "place": f"login/{name}"}
+                                    "mark": ctx.whose(login["by"]), "place": f"login/{name}", "icon": "key"}
                                    for name, login, at in sorted(ctx.records.all())]}])
 
 

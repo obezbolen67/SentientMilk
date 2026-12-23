@@ -1,7 +1,7 @@
 """Settings: every app's notifications with their Important toggles, and the apps themselves. It knows no app: all it shows
 is what the apps declare and the plugin system says about them."""
 
-from sentientmilk_framework.lactea import Action, App, Screen
+from sentientmilk_framework.lactea import USER, Action, App, Screen
 from sentientmilk_framework.lactea.device import ago
 from sentientmilk_framework.toolkits import ToolError
 
@@ -23,17 +23,28 @@ def look(ctx, place):
     if place == "notifications":
         return _notifications(ctx)
     if place == "apps":
-        return Screen("Apps", [{"type": "rows", "items": [
-            {"title": plugin["app"], "note": plugin["error"] or plugin["description"], "place": f"app/{plugin['name']}",
-             "mark": "broken" if plugin["error"] else "off" if not plugin["enabled"] else
-             "" if plugin["trusted"] else "not trusted"} for plugin in _plugins(ctx)]}])
+        return Screen("Apps", [{"type": "rows", "items": _apps(ctx)}])
     if place.startswith("app/"):
         return _app(ctx, place[4:])
     if place:
         raise ToolError("Settings has the places notifications, apps and app/<name>.")
+    kinds = [(name, kind.name) for name, app in ctx.device.apps().items() for kind in app.kinds]
+    count = sum(ctx.device.important(*kind) for kind in kinds)
+    notifications = {"title": "Notifications", "note": f"{count} of {len(kinds)} are important",
+                     "place": "notifications", "icon": "bell"}
+    if ctx.by == USER:
+        return Screen("Settings", [{"type": "rows", "items": [notifications]}, {"type": "rows", "title": "Apps", "items": _apps(ctx)}])
     return Screen("Settings", [{"type": "rows", "items": [
-        {"title": "Notifications", "note": "Which ones are important", "place": "notifications"},
-        {"title": "Apps", "note": "On or off, and their settings", "place": "apps"}]}])
+        notifications, {"title": "Apps", "note": "On or off, and their settings", "place": "apps"}]}])
+
+
+def _apps(ctx) -> list:
+    """A row an app; its icon is the app's own, which one that is off or broken has not loaded."""
+    on = ctx.device.apps()
+    return [{"title": plugin["app"], "note": plugin["error"] or plugin["description"], "place": f"app/{plugin['name']}",
+             "mark": "broken" if plugin["error"] else "off" if not plugin["enabled"] else
+             "" if plugin["trusted"] else "not trusted",
+             **({"icon": on[plugin["name"]].icon} if plugin["name"] in on else {})} for plugin in _plugins(ctx)]
 
 
 def _notifications(ctx) -> Screen:

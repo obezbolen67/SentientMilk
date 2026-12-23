@@ -1,12 +1,13 @@
 """What an app's screen is made of: blocks, the same for her (text) and the user (MilkChan's window draws each kind).
-``check`` says what is wrong with a screen an app returned; ``text`` is how she reads it."""
+``check`` says what is wrong with a screen an app returned; ``text`` is how she reads it. What only says how the window draws
+a block (icon, grid, look, tone, earlier and later) is not in her text."""
 
 import json
 import re
 from typing import Any, Dict, List
 
 MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
-FIELDS = ("text", "long", "secret", "choice", "toggle")
+FIELDS = ("text", "long", "secret", "choice", "toggle", "when")  # when: a time or a rule, as the calendar takes it
 
 # kind -> what it must have: {key: type}
 KINDS: Dict[str, Dict[str, Any]] = {
@@ -16,13 +17,18 @@ KINDS: Dict[str, Dict[str, Any]] = {
     "stats": {"items": list},  # {label, value, note?}
     "list": {"items": list},  # {text, note?, done?, time?}
     "table": {"rows": list},  # and columns
-    "picture": {},  # path (a file) or url (a data URL), caption?
-    "rows": {"items": list},  # {title, note?, time?, mark?, place?, app?}: opens that screen (of another app); picture?: a small one, drawn only
-    # {name, label, kind?, value?, options?, note?}; button; values: sent along; as: the filled ones go as one value
+    # path (a file) or url (a data URL), caption?; earlier?, later?: places a swipe leads to
+    "picture": {},
+    # {title, note?, time?, mark?, place?, app?}: opens that screen (of another app); picture?: a small one, icon?: both only
+    # drawn. grid: 2 or 3: the pictures side by side, 3 without their words
+    "rows": {"items": list},
+    # {name, label, kind?, value?, options?, note?}; button; values: sent along; as: the filled ones go as one value;
+    # look: search (one line, sent with Enter) or page (a sheet to write on, saved as one leaves it)
     "fields": {"items": list, "action": str},
     "toggles": {"items": list},  # {label, note?, on, action, values?}: the action gets the values and ``on``
-    "buttons": {"items": list},  # {label, action, values?} or {label, place}
-    "month": {"month": str, "days": dict},  # days: {"24": [titles]}; place: "day/{date}" opens a day
+    "buttons": {"items": list},  # {label, action, values?} or {label, place}; tone?: bad (asks first), main (floats over the screen)
+    "month": {"month": str, "days": dict},  # days: {"24": [titles]}; place: "day/{date}" opens a day; day?: the chosen one;
+    # earlier?, later?: places of the months beside it
 }
 
 

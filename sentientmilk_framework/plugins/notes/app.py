@@ -57,7 +57,7 @@ def look(ctx, place):
             {"type": "note", "text": ctx.say("How your tools and apps are used. Only the user changes it.",
                                              "What she reads about it; yours to change.") +
              (" This is the user's version." if edited is not None else "")},
-            {"type": "fields", "action": "write_guide", "button": "Save", "values": {"guide": name}, "items": [
+            {"type": "fields", "look": "page", "action": "write_guide", "button": "Save", "values": {"guide": name}, "items": [
                 {"name": "text", "label": "Guide", "kind": "long", "value": original if edited is None else edited}]},
             *([{"type": "buttons", "items": [{"label": "Restore the original", "action": "restore_guide",
                                               "values": {"guide": name}}]}] if edited is not None else [])])
@@ -67,17 +67,18 @@ def look(ctx, place):
             {"title": title, "note": _start(edited.get(name, original)), "place": f"guide/{name}",
              "mark": "changed" if name in edited else ""} for name, (title, original) in _guides(ctx).items()]}])
     if place == "new":
-        return Screen("New note", [{"type": "fields", "action": "new", "button": "Save", "items": [
+        return Screen("New note", [{"type": "fields", "look": "page", "action": "new", "button": "Save", "items": [
             {"name": "title", "label": "Title"}, {"name": "text", "label": "Text", "kind": "long"},
             {"name": "folder", "label": "Folder"}]}])
     if place:
         raise ToolError(f"Notes has the places new, note/<note>, folder/{GUIDES} and guide/<name>.")
     return Screen("Notes", [
-        {"type": "buttons", "items": [{"label": "New note", "place": "new"}]},
-        {"type": "fields", "action": "search", "button": "Search", "items": [{"name": "words", "label": "Search"}]},
+        {"type": "buttons", "items": [{"label": "New note", "place": "new", "tone": "main"}]},
+        {"type": "fields", "look": "search", "action": "search", "button": "Search", "items": [{"name": "words", "label": "Search"}]},
         *_rows(ctx, ctx.records.all()),
         {"type": "rows", "title": GUIDES, "items": [
-            {"title": ctx.say("Guides to your tools", "Guides to her tools"), "note": f"{len(_guides(ctx))} of them", "place": f"folder/{GUIDES}"}]}])
+            {"title": ctx.say("Guides to your tools", "Guides to her tools"), "note": f"{len(_guides(ctx))} of them", "place": f"folder/{GUIDES}",
+             "icon": "book"}]}])
 
 
 def _open(ctx, id: str) -> Screen:
@@ -87,20 +88,24 @@ def _open(ctx, id: str) -> Screen:
     if note.get("before") is not None:
         buttons.append({"label": "Undo the last change", "action": "undo", "values": {"note": id}})
     buttons.append({"label": "Delete", "action": "delete", "values": {"note": id}, "tone": "bad"})
-    return Screen(note["title"], [
-        {"type": "facts", "items": [["Whose", ctx.whose(note["by"])], ["Changed", ago(at, ctx.now)]]},
-        {"type": "fields", "action": "edit", "button": "Save", "values": {"note": id}, "items": [
-            {"name": "title", "label": "Title", "value": note["title"]},
-            {"name": "text", "label": "Text", "kind": "long", "value": note["text"]},
-            {"name": "folder", "label": "Folder", "value": note["folder"]}]},
-        {"type": "buttons", "items": buttons}])
+    facts = {"type": "facts", "items": [["Whose", ctx.whose(note["by"])], ["Changed", ago(at, ctx.now)]]}
+    page = {"type": "fields", "look": "page", "action": "edit", "button": "Save", "values": {"note": id}, "items": [
+        {"name": "title", "label": "Title", "value": note["title"]},
+        {"name": "text", "label": "Text", "kind": "long", "value": note["text"]},
+        {"name": "folder", "label": "Folder", "value": note["folder"]}]}
+    if ctx.by == USER:  # its title is on the page
+        return Screen("Note", [page, facts, {"type": "buttons", "items": buttons}])
+    return Screen(note["title"], [facts, page, {"type": "buttons", "items": buttons}])
 
 
-def new(ctx, title, text="", folder=""):
+def new(ctx, title="", text="", folder=""):
+    title = title.strip() or _start(text)
+    if not title:
+        raise ToolError("The note is empty.")
     id = secrets.token_hex(3)
-    ctx.records.put(id, {"title": title.strip(), "text": text, "folder": folder.strip(), "pinned": False, "by": ctx.by,
+    ctx.records.put(id, {"title": title, "text": text, "folder": folder.strip(), "pinned": False, "by": ctx.by,
                          "before": None})
-    return f"Noted: {title.strip()} (note {id})."
+    return ctx.say(f"Noted: {title} (note {id}).", "Saved.")
 
 
 def edit(ctx, note, title=None, text=None, folder=None):
@@ -112,7 +117,7 @@ def edit(ctx, note, title=None, text=None, folder=None):
     if {**before, **changed} == before:
         return "Nothing changed."
     ctx.records.put(note, {**kept, **changed, "before": before})
-    return f"Changed: {changed.get('title', kept['title'])}. undo puts it back as it was."
+    return ctx.say(f"Changed: {changed.get('title', kept['title'])}. undo puts it back as it was.", "Saved.")
 
 
 def undo(ctx, note):
@@ -163,7 +168,7 @@ def _is_the_users(ctx, values: dict) -> bool:
 
 
 APP = App("Notes", "note", "notes of yours and the user's, and the guides to your tools", look, actions=[
-    Action("new", "write one", new, {"title": "Title", "text?": "Text", "folder?": "Folder"}),
+    Action("new", "write one", new, {"title?": "Title; the text's first line when left out", "text?": "Text", "folder?": "Folder"}),
     Action("edit", "change one; what you leave out stays", edit, {"note": NOTE, "title?": "Title", "text?": "The whole new text",
                                                                 "folder?": "Folder"}),
     Action("undo", "put back what the last change replaced", undo, {"note": NOTE}),

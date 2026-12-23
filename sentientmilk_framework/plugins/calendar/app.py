@@ -2,6 +2,7 @@
 One the user asked for is a promise; one of her own (``mine``) is hers to do, move or drop."""
 
 import calendar
+import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -51,6 +52,37 @@ def _entry(ctx, entry) -> dict:
     return found
 
 
+CLOCK = re.compile(r"(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6](?:,[0-6])*)")  # the rules people say in a word or two
+
+
+def _said(entry: dict) -> str:
+    """Its rule as people say it; one with no such words stays as it is written."""
+    if entry["kind"] == "every":
+        count, unit = re.fullmatch(r"every (\d+)([dhm])", _every(int(entry["spec"]))).groups()
+        word = {"d": "day", "h": "hour", "m": "minute"}[unit]
+        return f"Every {word}" if count == "1" else f"Every {count} {word}s"
+    if entry["kind"] == "at":
+        return "Once"
+    found = CLOCK.fullmatch(entry["spec"])
+    if not found:
+        return entry["spec"]
+    minute, hour, days = found.groups()
+    named = {"*": "Every day", "1-5": "Weekdays"}.get(days) or ", ".join(
+        f"{name}s" for number, name in enumerate(calendar.day_name, 1) if str(number % 7) in days)
+    return f"{named} at {int(hour):02}:{int(minute):02}"
+
+
+def _day_name(day: date, today: date) -> str:
+    near = {0: "Today", 1: "Tomorrow", -1: "Yesterday"}.get((day - today).days)
+    return near or f"{day:%A}, {day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "")
+
+
+def _soon(ctx, entry: dict) -> str:
+    """When it comes next, for the user: Tomorrow, 17:00."""
+    at = datetime.fromtimestamp(entry["next_at"], calendar_zone(entry["timezone"]))
+    return f"{_day_name(at.date(), date.fromtimestamp(ctx.now))}, {at:%H:%M}"
+
+
 def _whose(ctx, entry: dict) -> str:
     return ctx.whose(HER if entry["payload"].get("mine") else USER)
 
@@ -79,72 +111,116 @@ def _days(entry: dict, start: date, end: date) -> dict:
     return found
 
 
-def _month(ctx, year: int, month: int) -> Screen:
-    start = date(year, month, 1)
-    end = start + timedelta(days=calendar.monthrange(year, month)[1])
-    days = {}
+def _titles(ctx, start: date) -> dict:
+    """What is on each day of the month that begins with ``start``: {"24": [titles]}"""
+    end, days = start + timedelta(days=calendar.monthrange(start.year, start.month)[1]), {}
     for entry in ctx.brain.store.schedules():
         for day, at in _days(entry, start, end).items():
             days.setdefault(day.day, []).append((at, entry["payload"]["title"]))
+    return {str(day): [title for _, title in sorted(titles)] for day, titles in sorted(days.items())}
+
+
+def _month(ctx, start: date) -> Screen:
+    end = start + timedelta(days=calendar.monthrange(start.year, start.month)[1])
     return Screen(f"{start:%B %Y}", [
-        {"type": "month", "month": f"{start:%Y-%m}", "place": "day/{date}",
-         "days": {str(day): [title for _, title in sorted(titles)] for day, titles in sorted(days.items())}},
+        {"type": "month", "month": f"{start:%Y-%m}", "place": "day/{date}", "days": _titles(ctx, start)},
         {"type": "buttons", "items": [{"label": "Earlier", "place": f"month/{start - timedelta(days=1):%Y-%m}"},
                                       {"label": "Later", "place": f"month/{end:%Y-%m}"},
                                       {"label": "New entry", "place": "new"}]}])
 
 
-def _day(ctx, day: date) -> Screen:
+def _on(ctx, day: date) -> list:
+    """The rows of a day, by their time."""
     came = []
     for entry in ctx.brain.store.schedules():
         at = _days(entry, day, day + timedelta(days=1)).get(day)
         if at:
             came.append((at, entry))
-    rows = [_row(ctx, entry, f"{datetime.fromtimestamp(at, calendar_zone(entry['timezone'])):%H:%M}" +
-                 ("" if entry["kind"] == "at" else ", " + _when(entry))) for at, entry in sorted(came, key=lambda item: item[0])]
+    return [_row(ctx, entry, f"{datetime.fromtimestamp(at, calendar_zone(entry['timezone'])):%H:%M}" +
+                 ("" if entry["kind"] == "at" else ", " + ctx.say(_when(entry), _said(entry).lower())))
+            for at, entry in sorted(came, key=lambda item: item[0])]
+
+
+def _plan(ctx, day: date) -> Screen:
+    """The user's: the month with ``day`` chosen and what is on it, then what comes after it, and what rests."""
+    today, start = date.fromtimestamp(ctx.now), day.replace(day=1)
+    after = start + timedelta(days=calendar.monthrange(start.year, start.month)[1])
+    entries = ctx.brain.store.schedules()
+    coming = sorted((entry for entry in entries if entry["next_at"]), key=lambda entry: entry["next_at"])
+    later = [_row(ctx, entry, _soon(ctx, entry)) for entry in coming
+             if datetime.fromtimestamp(entry["next_at"], calendar_zone(entry["timezone"])).date() > day]
+    rest = [_row(ctx, entry, "Paused" if _state(entry) == "paused" else f"Done {_at(entry, entry['last_at'])[:16]}")
+            for entry in entries if not entry["next_at"]]
+    return Screen("Calendar", [
+        {"type": "month", "month": f"{start:%Y-%m}", "place": "day/{date}", "day": day.isoformat(), "days": _titles(ctx, start),
+         "earlier": f"month/{start - timedelta(days=1):%Y-%m}", "later": f"month/{after:%Y-%m}"},
+        {"type": "rows", "title": _day_name(day, today), "items": _on(ctx, day)},
+        *({"type": "rows", "title": title, "items": rows}
+          for title, rows in (("Coming up", later), ("Done or paused", rest)) if rows),
+        {"type": "buttons", "items": [
+            {"label": "New entry", "place": f"new/{max(day, today).isoformat()}", "tone": "main"}]}])
+
+
+def _day(ctx, day: date) -> Screen:
     return Screen(f"{day:%A, %d %B %Y}", [
-        {"type": "rows", "items": rows},
+        {"type": "rows", "items": _on(ctx, day)},
         {"type": "buttons", "items": [{"label": "The month", "place": f"month/{day:%Y-%m}"},
                                       {"label": "New entry", "place": f"new/{day.isoformat()}"}]}])
 
 
-def _new(day: str = "") -> Screen:
+def _when_field(ctx, value: str) -> dict:
+    return {"name": "when", "label": "When", "value": value, **({"note": WHEN} if ctx.by == HER else {"kind": "when"})}
+
+
+def _new(ctx, day: str = "") -> Screen:
+    now = datetime.fromtimestamp(ctx.now)
+    if day and day != now.date().isoformat():
+        value = f"{day}T09:00"
+    else:  # the next full hour
+        value = f"{now + timedelta(hours=1):%Y-%m-%dT%H}:00" if day or ctx.by == USER else ""
     return Screen("New entry", [
         {"type": "fields", "action": "add", "button": "Add", "items": [
-            {"name": "title", "label": "Title"}, {"name": "when", "label": "When", "value": f"{day}T09:00" if day else "", "note": WHEN},
+            {"name": "title", "label": "Title"}, _when_field(ctx, value),
             {"name": "note", "label": "Note", "kind": "long", "note": "What she does then, and what to tell you"}]}])
 
 
 def _open(ctx, entry: dict) -> Screen:
     payload, values = entry["payload"], {"entry": entry["id"]}
-    return Screen(payload["title"], [
-        {"type": "facts", "items": [["Entry", entry["id"]], ["Whose", _whose(ctx, entry)], ["When", _when(entry)],
-                                    ["Now", _state(entry)], ["Timezone", entry["timezone"]],
-                                    ["Conversation", entry["execution_session"]]]},
-        {"type": "fields", "action": "change", "button": "Save", "values": values, "items": [
-            {"name": "title", "label": "Title", "value": payload["title"]},
-            {"name": "when", "label": "When", "value": _when(entry), "note": WHEN},
-            {"name": "note", "label": "Note", "kind": "long", "value": payload["text"]}]},
-        {"type": "toggles", "items": [{"label": "On", "on": entry["enabled"], "action": "change", "values": values}]},
-        {"type": "buttons", "items": [{"label": "Delete", "action": "delete", "values": values, "tone": "bad"}]}])
+    facts = {"type": "facts", "items": [["Entry", entry["id"]], ["Whose", _whose(ctx, entry)], ["When", _when(entry)],
+                                        ["Now", _state(entry)], ["Timezone", entry["timezone"]],
+                                        ["Conversation", entry["execution_session"]]]}
+    fields = {"type": "fields", "action": "change", "button": "Save", "values": values, "items": [
+        {"name": "title", "label": "Title", "value": payload["title"]}, _when_field(ctx, _when(entry)),
+        {"name": "note", "label": "Note", "kind": "long", "value": payload["text"]}]}
+    toggle = {"label": "On", "on": entry["enabled"], "action": "change", "values": values}
+    buttons = {"type": "buttons", "items": [{"label": "Delete", "action": "delete", "values": values, "tone": "bad"}]}
+    if ctx.by == HER:
+        return Screen(payload["title"], [facts, fields, {"type": "toggles", "items": [toggle]}, buttons])
+    toggle["note"] = f"{_said(entry)}. Next: {_soon(ctx, entry)}" if entry["next_at"] else _state(entry).capitalize()
+    return Screen(payload["title"], [{"type": "toggles", "items": [toggle]}, fields,
+                                     {**facts, "items": [facts["items"][index] for index in (1, 4)]}, buttons])
 
 
 def look(ctx, place):
     kind, _, where = place.partition("/")
     try:
         if kind == "month":
-            first = date.fromisoformat(f"{where}-01") if where else date.fromtimestamp(ctx.now)
-            return _month(ctx, first.year, first.month)
+            today = date.fromtimestamp(ctx.now)
+            first = date.fromisoformat(f"{where}-01") if where else today.replace(day=1)
+            return _month(ctx, first) if ctx.by == HER else _plan(ctx, today if today.replace(day=1) == first else first)
         if kind == "day":
-            return _day(ctx, date.fromisoformat(where) if where else date.fromtimestamp(ctx.now))
+            day = date.fromisoformat(where) if where else date.fromtimestamp(ctx.now)
+            return _day(ctx, day) if ctx.by == HER else _plan(ctx, day)
         if kind == "new":
-            return _new(date.fromisoformat(where).isoformat() if where else "")
+            return _new(ctx, date.fromisoformat(where).isoformat() if where else "")
     except (ValueError, OverflowError):
         raise ToolError("Calendar has the places month/2026-12, day/2026-12-24, entry/<number> and new.")
     if kind == "entry":
         return _open(ctx, _entry(ctx, where))
     if place:
         raise ToolError("Calendar has the places month/2026-12, day/2026-12-24, entry/<number> and new.")
+    if ctx.by == USER:
+        return _plan(ctx, date.fromtimestamp(ctx.now))
     entries = ctx.brain.store.schedules()
     coming = sorted((entry for entry in entries if entry["next_at"]), key=lambda entry: entry["next_at"])
     others = [entry for entry in entries if not entry["next_at"]]
