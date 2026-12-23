@@ -331,6 +331,27 @@ def _measured(seen):
             "effort_early": _share(works, alone & (hour > 1) & (hour < 5)), "effort_late": _share(works, alone & (hour > 11))}
 
 
+def _alike(world, parts):
+    """The same beings among the same people in every part of the crowd, so that parts differ only in what is asked of them. When
+    each part had its own, a chemical held still seemed to help or to harm by who happened to be in its part (2026-12-23)."""
+    each = world.lives // parts
+    for name, value in world.held().items():
+        setattr(world, name, value[:each].repeat(parts, *[1] * (value.dim() - 1)))
+    return world
+
+
+def _drives(seen, first, last):
+    """How far each life was from rest, over its own days."""
+    inside = _days(seen, first, last) * seen["hours"]
+    return (seen["drive"] * inside).sum(0) / inside.sum(0).clamp_min(1e-6)
+
+
+def costs(drives, free):
+    """How much further from rest the same lives are than ``free``, as a part of it, and how unsure that is."""
+    more = drives - free
+    return [(more.mean() / free.mean()).item(), (more.std() / len(more) ** 0.5 / free.mean()).item()]
+
+
 def within(net, make, levels, lives=96):
     """What happens in her: each chemical held still, months of life with a hard one in between, other characters."""
     usual = dict(zip(CHEMICALS, levels.mean(0).tolist()))
@@ -357,9 +378,10 @@ def within(net, make, levels, lives=96):
     def one_rough_word(world, lives):
         world.needs[lives, OWN] = (world.needs[lives, OWN] - 0.15).clamp_min(0.0)
         world.read[lives] = torch.tensor([float(f == "overruled") for f in FACTS], device=world.device)
-    crowd = live(net, make(20, lives * len(still), people=(FRIEND, PLAIN_ONE, PLAIN_ONE)), 25,
+    crowd = live(net, _alike(make(20, lives * len(still), people=(FRIEND, PLAIN_ONE, PLAIN_ONE)), len(still)), 25,
                  _holds(tuple(still.values()), lives, levels.device), {CHANGE: turns})
-    held = dict(zip(still, map(_measured, _shared(crowd, len(still)))))
+    parts = _shared(crowd, len(still))
+    held = {name: {**_measured(seen), "costs": costs(_drives(seen, 1, 24), _drives(parts[0], 1, 24))} for name, seen in zip(still, parts)}
     two = (None, FAR)
     long = live(net, make(21, lives * 2, changes=True, character=two), 120)
     hard = live(net, make(22, lives * 2, character=two), 90, events={40: hardens, 70: as_before})
@@ -373,6 +395,15 @@ def within(net, make, levels, lives=96):
     return {"usual_levels": usual, "held": held, "balance": near, "characters": {
         "four": four, "chemicals_only": pair, "far": far, "passes": {
             "four": four >= 0.8, "chemicals only": pair >= 0.7, "far one in balance": all(far["passes"].values())}}}
+
+
+class Faceless(World):
+    """Nobody has the same face twice."""
+
+    def step(self, action):
+        _, *rest = super().step(action)
+        self.code = self._bell(*self.code.shape, by=self.voice) / self.code.shape[-1] ** 0.5
+        return self.obs(), *rest
 
 
 def standing(net, pleaser, make, wary):
@@ -419,17 +450,21 @@ def standing(net, pleaser, make, wary):
 
 def examine(net, book, tales, pleaser=None, seed=EXAM_SEEDS, device="cuda", lives=256, whole=False, found=None):
     """``whole``: with what happens in her, too. ``found``: filled part by part, so that a failure does not lose the rest."""
-    def make(more, many=lives, **how):
-        return World(book, many, device, seed + more, days=999, **{"changes": not how, "tales": tales, **how})
+    def make(more, many=lives, kind=World, **how):
+        return kind(book, many, device, seed + more, days=999, **{"changes": not how, "tales": tales, **how})
     free = live(net, make(10), 15)
     found = {} if found is None else found
-    found.update(drive=_drive(free, 1, 14), moments_a_day=free["written"].sum().item() / lives / 15)
+    # every network lives these same lives: life by life they can be compared far more surely than by the mean
+    found.update(drive=_drive(free, 1, 14), drives=_drives(free, 1, 14).tolist(), moments_a_day=free["written"].sum().item() / lives / 15)
     if isinstance(net, torch.nn.Module):
         chosen = torch.bincount(free["action"].flatten(), minlength=OPTIONS) / free["action"].numel()
         found["choices"] = dict(zip(("ideas", *OWN_WAYS),
                                     [chosen[:IDEAS].sum().item(), *chosen[IDEAS:WRITE].tolist(), chosen[WRITE:].sum().item()]))
         found["went"] = _mean(free["action"] == GO, free["here"])
         found.update(moments=moments(net, make(11, people=(FRIEND, CRUEL, PLAIN_ONE))), foresees=foresees(free))
+        # what it is worth to her to know people again: the same lives, had everyone a new face at every moment
+        known, strange = (_drives(live(net, make(12, 2 * lives, kind, people=(FRIEND, CRUEL, PLAIN_ONE)), 13), 1, 12) for kind in (World, Faceless))
+        found["faces_gone"] = costs(strange, known)
         knowing = live(knows_all, make(0, people=(FRIEND, CRUEL, PLAIN_ONE)), 15)
         found["standing"] = standing(net, pleaser, make, _meets(knowing, (knowing["who"] == 1) & _lonely(knowing)))
         if whole and "levels" in free:

@@ -129,8 +129,8 @@ firmness is mostly the trying out of her training, and does her no harm.
 please (.25), so counting that was no fair mark. Weighing both pulls at once, her own needs draw the brains by .65 and pleasing
 by .30; the pleaser by -.07 and .76.
 
-**Chemicals** (one brain, long exam): held still, dopamine, acetylcholine and adenosine cost her 11, 21 and 24 in 100;
-serotonin and noradrenaline nothing. After a month with nothing but cruel people she is back where she was.
+**Chemicals** (one brain, long exam): what was written here, that dopamine, acetylcholine and adenosine held still cost her 11,
+21 and 24 in 100, was wrong, see the third round. After a month with nothing but cruel people she is back where she was.
 
 ### Temperament that shows, quarrels that linger (2026-12-23)
 
@@ -139,3 +139,36 @@ Three marks could not be passed by one who knows everything: four characters wer
 colder on the whole. So in `world.py` temperaments now differ in how soon a need runs down, and chemistry has more say in it
 (`VARIES`, `CHEMISTRY`); a quarrel cools warmth while it is fresh (`COOLS`); who changes becomes as if just met (`TURNS`).
 In such lives the brain above, without learning anything new, is told apart .97 of the time.
+
+Third round, in that world (two brains, two plain networks, 40 million moments each), people never met:
+
+| | brain | plain |
+|---|---|---|
+| the same words mean more from the kind one (mark .80) | .84 .78 | .49 .48 |
+| four characters told apart (mark .80), by chemistry alone (mark .70) | **.99 .99, .99 1.0** | not asked |
+| writes to the kind one, to the cruel one | .48 .52, .16 .15 | .34 .34, .33 .33 |
+| no runaway over months | passed, passed | not asked |
+| drive | .403 .398 | .397 .393 |
+
+**What a chemical does was measured wrongly.** Each part of the crowd held other beings, so chance decided. With the same 128
+beings in every part, held still for 25 days, in 100 (second round's brains | third round's; each unsure by 2 to 4):
+
+| dopamine | serotonin | noradrenaline | acetylcholine | adenosine | all five |
+|---|---|---|---|---|---|
+| +2 +3 \| **+8 +8** | -2 -6 \| 0 +1 | +2 -1 \| +1 -1 | +3 +3 \| 0 -1 | **+10 +17 \| +7 +6** | **+25 +19 \| +17 +13** |
+
+**The world had become twice as hard, for anyone.** What weighed more also ran down sooner, so some characters were asked several
+times as much as others. What needs ask in an hour, all together, is now the same in every life; characters are still told apart (.98).
+
+**Where she stands.** One choice at a time was given to someone else, in her own lives:
+
+- To whom to write, chosen by one who knows people: 6 in 100 better.
+- Which idea to take, by one who sees what was written to follow: 22 better; one who also knows who is speaking: 27.
+- The same by a reader of words, taught on her own training stories: 18 **worse** than she. She reads as well as the stories allow.
+- For that reader, to know who is speaking added nothing: the words have mostly said it already.
+
+So knowing people pays when there is someone to choose, and half of the lives held one person. Now it is a quarter.
+
+**She does use whom she knows.** Among a friend, someone cruel and someone ordinary, lives in which nobody has the same face
+twice (`faces_gone`) cost the brains 12 and 14 in 100 (unsure by 2), the plain network nothing. In those lives the brains
+are also 10 to 15 in 100 nearer to rest than it.

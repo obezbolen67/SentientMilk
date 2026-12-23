@@ -361,10 +361,10 @@ def test_a_talk_ends_when_they_leave_and_waits_when_she_goes():
         assert checked > 100
 
 
-def test_half_of_the_lives_know_one_person():
+def test_a_quarter_of_the_lives_know_one_person():
     book = _book(people=6, each=4)
     world = living.World(book, 2000, seed=3, days=999)
-    assert 0.45 < (world.thread == 0).all(1).float().mean() < 0.55
+    assert 0.2 < (world.thread == 0).all(1).float().mean() < 0.3
     assert not (living.World(book, 50, people=({},), days=999).thread == 0).all(1).any()  # the exam needs several
 
 
@@ -521,7 +521,27 @@ def test_temperaments_differ_in_what_matters_and_how_soon_it_is_wanted_again():
     middle = living.World(_book(), 2, character={})
     assert torch.allclose(middle.weight[0], torch.tensor(living.toy.MIDDLE["weight"]))
     eager = living.World(_book(), 2, character={"chart": (1.6, 1.0, 1.0, 1.0, 1.0)})  # much dopamine
-    assert eager.drain[0, 1] > 1.5 * middle.drain[0, 1] and eager.weight[0, 1] > 1.5 * middle.weight[0, 1]
+    asks = [(x.weight * x.drain) for x in (world, middle, eager)]  # of her, in an hour, by each need
+    for each in asks:
+        assert torch.allclose(each.sum(1), asks[1][0].sum())  # no life is harder than another by birth
+    assert asks[2][0, 1] > 1.5 * asks[1][0, 1] and eager.weight[0, 1] > 1.5 * middle.weight[0, 1]
+
+
+def test_without_faces_only_the_faces_are_new():
+    one, other = (kind(_book(), 40, seed=3, days=999) for kind in (living.World, exam.Faceless))
+    code = other.code.clone()
+    for world in (one, other):
+        world.step(torch.where(world.here, living.SILENT, living.REST))
+    assert torch.equal(one.numbers, other.numbers) and torch.equal(one.needs, other.needs) and torch.equal(one.who(), other.who())
+    assert torch.equal(one.code, code) and not (other.code == code).any()
+
+
+def test_parts_of_a_crowd_hold_the_same_beings():
+    world = exam._alike(living.World(_book(), 12, seed=3, days=999), 3)
+    for value in (world.weight, world.numbers, world.due, world.obs()[:, living.SENSED["lacks"]]):
+        assert torch.equal(value[:4], value[4:8]) and torch.equal(value[:4], value[8:])
+    free = torch.tensor([1.0, 2.0, 3.0])
+    assert exam.costs(2 * free, free)[0] == pytest.approx(1.0) and exam.costs(free, free) == [0.0, 0.0]
 
 
 def test_in_some_lives_people_seldom_come():

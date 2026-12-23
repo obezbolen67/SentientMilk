@@ -26,8 +26,9 @@ THREADS = (0,) * 7 + (1,) * 3 + (2,) * 2  # whose each running storyline is: the
 OTHERS = max(THREADS) + 1
 OPTIONS = WRITE + OTHERS
 # Of lives with one person only; of moments when an app cannot tell the window in front; of moments of a talk when what
-# lies behind it is still the same; of talks after which they go straight on to something else
-SINGLE, UNSEEN, STAYS, MORE = 0.5, 0.6, 0.85, 0.35
+# lies behind it is still the same; of talks after which they go straight on to something else. While half of the lives
+# held one person, there was nobody to choose between in them, and to know people was worth next to nothing (2026-12-23)
+SINGLE, UNSEEN, STAYS, MORE = 0.25, 0.6, 0.85, 0.35
 PATIENCE = NUMBERS.index("patience")
 CODE, SHOWN, FASTER = 8, 2, 0.5  # numbers in a person's code; ideas at first; written days to days lived
 QUIET = 6.0  # how many times longer people stay away in the quietest life than in the busiest
@@ -145,12 +146,16 @@ class World(toy.World):
         return {**super()._drawn(), "weight": self._middle["weight"] * times[0], "drain": self._middle["drain"] * times[1]}
 
     def _wanting(self, character):
-        """Her chemistry decides what matters to her, and how soon she wants it again. What all needs weigh together is the same
-        in every life: a character is what matters more than the rest."""
+        """Her chemistry decides what matters to her, and how soon she wants it again. What all needs weigh together, and what they
+        ask of her in an hour, is the same in every life: a character is where it falls. While what weighed more also ran down
+        faster with nothing to make up for it, some lives were misery for anyone, and in them it hardly mattered with
+        whom she spent her time (2026-12-23)."""
         chemistry, middle = torch.exp(CHEMISTRY * character["chart"].log() @ self._wants), self._middle
         weight, drain = (torch.minimum(torch.maximum(character[k] * chemistry, middle[k] / FURTHEST), middle[k] * FURTHEST)
                          for k in ("weight", "drain"))
-        return {**character, "weight": weight * middle["weight"].sum() / weight.sum(1, keepdim=True), "drain": drain}
+        weight = weight * middle["weight"].sum() / weight.sum(1, keepdim=True)
+        drain = drain * (middle["weight"] * middle["drain"]).sum() / (weight * drain).sum(1, keepdim=True)
+        return {**character, "weight": weight, "drain": drain}
 
     def _life(self):
         n, zero = self.lives, torch.zeros(self.lives, device=self.device)
