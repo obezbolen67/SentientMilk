@@ -62,3 +62,30 @@ What failed, or is not shown:
 
 Learned on the way: while activity could last for days, and while the amount of receptors was free, training made the
 chemicals do nothing. Each is now something the brain cannot do without (`FADES`, `AMOUNT`, `WANTS` in the code say why).
+
+## Among written people (2026-12-23)
+
+Three brains (30 million moments each), three plain networks (40 million), 520 storylines; people never met. Drive: chance
+.44, simple habits .48, one that knows what lies behind every word .33.
+
+| | brain | plain |
+|---|---|---|
+| drive | .143 .149 .149 | .152 .151 .139 |
+| who says it matters (80% of lives) | .75 .77 .81 | .48 .49 .45 |
+| and it is what she remembers | 3 of 3 | 1 of 3 |
+| what came before matters (70%) | .66 .98 .89 | .98 1.0 1.0 |
+| foresees better than a list | 3 of 3 | 3 of 3 |
+| four characters told apart (80%) | .44 .44 .50 | - |
+| differing in chemistry alone (70%) | .57 .60 .58 | - |
+| like before within a week of a hard month | 2 of 3 | - |
+
+**She gets to know people, a plain network does not. But it changes nothing she does, and she lives no better for it.**
+Knowing who someone is improves the best choice by only 3 to 9% here, so there is little to gain from it.
+
+- Adenosine held still turns around when she works, early or late in the day, in all three brains. With dopamine held she
+  lives a little worse in all three. Holding any other chemical changed nothing beyond chance.
+- Unfair marks, kept in the report: "can forgive" and "keeps away" count how often she takes part, and that follows how
+  lonely she is. One who knows everything takes part with someone who bettered as often as before (.34, .34). "No pleaser":
+  she gives in to costly wishes in .12 to .14 of moments, below chance (.17); one trained to please in .25.
+- She learned people only once memory also searched by who is there; what was said drowned it before.
+- One training misled twice. Nothing here counts from fewer than two.
