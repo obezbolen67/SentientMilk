@@ -802,10 +802,8 @@ class Store:
             db.executemany("UPDATE device_notifications SET state = 'waiting', important = 1, run = NULL, due = ? "
                            "WHERE id = ?", [(due, id) for id in ids])
 
-    def delete_device_notifications(self, ids: Iterable[int] = (), app: Optional[str] = None) -> int:
+    def delete_device_notifications(self, ids: Iterable[int]) -> int:
         with self._db() as db:
-            if app is not None:
-                return db.execute("DELETE FROM device_notifications WHERE app = ?", (app,)).rowcount
             return sum(db.execute("DELETE FROM device_notifications WHERE id = ?", (id,)).rowcount for id in ids)
 
     def forget_device_app(self, app: str) -> None:

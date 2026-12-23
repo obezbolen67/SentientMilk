@@ -164,8 +164,11 @@ class Device:
     def open(self, app: str = "", place: str = "", by: str = HER, host: str = "", session: str = "") -> Screen:
         ctx = self.context(app or HOME, by, host, session)
         screen = self._run(ctx, f"opening {place or 'it'}", ctx.app.open, ctx, place)
-        if by == HER and ctx.app is not HOME_APP:  # she has seen what it had to say
-            if self.store.delete_device_notifications(app=ctx.app.name):
+        if by == HER and ctx.app is not HOME_APP:  # she has seen what led here, and what this screen lists
+            seen = {place} | {item["place"] for block in screen.blocks for item in block.get("items") or []
+                              if isinstance(item, dict) and item.get("place")}
+            if self.store.delete_device_notifications([n["id"] for n in self.notifications()
+                                                       if n["app"] == ctx.app.name and n["place"] in seen]):
                 self.changed(HOME)
         return screen
 

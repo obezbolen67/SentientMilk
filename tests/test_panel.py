@@ -216,7 +216,7 @@ def test_skills_show_here_and_hers_are_removed_after_asking(brain, monkeypatch):
         detail = str(panel.query_one("#skill-detail").render())
         assert "Start it: /packing-lists [trip]" in detail and "packing-lists" in detail
         await press(pilot, panel, "skill-open")
-        assert opened == [folder]
+        await until(pilot, lambda: opened == [folder])
         table.move_cursor(row=table.get_row_index("skill-creator"))
         await press(pilot, panel, "skill-remove")
         assert panel.screen is panel.main  # built in: nothing to ask

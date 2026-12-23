@@ -133,7 +133,8 @@ def search(ctx, words):
     wanted = words.casefold().split()
     found = [item for item in ctx.records.all()
              if all(word in f"{item[1]['title']} {item[1]['text']} {item[1]['folder']}".casefold() for word in wanted)]
-    return Screen(f"Notes with: {words}", _rows(ctx, found) or [{"type": "text", "text": "No note has all of these words."}])
+    return Screen(f"Notes with: {words}", _rows(ctx, found) or [
+        {"type": "text", "text": "No note has all of these words. Those there are:"}, *_rows(ctx, ctx.records.all())])
 
 
 def pin(ctx, note, on=True):

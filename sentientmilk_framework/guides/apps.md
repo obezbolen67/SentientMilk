@@ -32,6 +32,7 @@ APP = App("Books", "book", "books to read", look, actions=[
     Action("add", "put a book on the list", add, {"title": "Its title", "pages?": "How many"}),
     Action("remove", "take one off", remove, {"book": "As in its place"}, ask=True)])
 
+- App(title, icon, about, open, actions=[], kinds=[], check=None, every=0); Action(name, about, do, values={}, ask=False, undone=False, users=False); Kind(name, title, about="", important=False).
 - ctx.records is the app's own storage: get(id), put(id, {...}), delete(id), all() giving (id, data, when). ctx.by is "her" (you) or "user". ctx.settings are the plugin's settings.
 - Action values: name -> what it is, or a JSON schema such as {"type": "boolean"}; a name ending in ? may be left out. ask=True asks the user before you do it, users=True leaves it to them, undone=True says it changes nothing.
 - Blocks, each with an optional title: text {text}; note {text, tone: good, bad or info}; facts {items: [[name, value]]}; stats {items: [{label, value, note}]}; list {items: [{text, note, done, time}]}; table {columns, rows}; picture {path or url (a data URL), caption}; rows {items: [{title, note, time, mark, place}]}; fields {items: [{name, label, kind: text, long, secret, choice or toggle, value, options, note}], action, button, values}; toggles {items: [{label, note, on, action, values}]} (the action gets on); buttons {items: [{label, action, values} or {label, place}]}; month {month: "2026-12", days: {"24": [titles]}, place: "day/{date}"}.

@@ -1,6 +1,6 @@
 # Lactea: design
 
-Date: 2026-12-23. Status: **being built**, the user's go-ahead 2026-12-23.
+Date: 2026-12-23. Status: **built** (SentientMilk 0.60, MilkChan 1.6), the user's go-ahead 2026-12-23.
 Covers SentientMilk (the device itself) and MilkChan (the window that shows it).
 
 "My call" marks a choice nobody asked for, which can be changed.
@@ -124,6 +124,7 @@ only ever sees "an app has a notification of a kind".
 | She is working | She sees it between two steps, and may leave it for later | It waits on the lock screen |
 | MilkChan is closed | It reaches her once she is back | It waits on the lock screen |
 
+- A notification leaves the home screen once she opened what it leads to, or a screen that lists it. The others wait on.
 - What waits is not mentioned to her anywhere: she finds it when she opens Lactea, as on a real lock screen.
 - Several that arrive before she gets to them reach her together, once.
 - Reached by one, she can open it, act, snooze it, dismiss it, or do nothing.
@@ -149,7 +150,7 @@ she does. The window knows kinds of blocks, never apps, so an app she writes has
    window, both states of Important in all three situations, restarts in the middle, broken and hanging apps, the move of
    a copy of the user's data, every screen rendered and looked at, both full test suites, and the installed build started.
 
-The database gets new tables, so the user's data moves to the new format once, with a backup made first.
+The database only gets new tables, so the user's data stays as it is (checked on a copy), and the format with it.
 
 **Risks.** A site may close automated accounts (Instagram restricts them). Notes and notifications she reads go to the model
 provider, as chats do. An app's code has the user's rights, which is why installs always ask.

@@ -1,6 +1,7 @@
 """Lactea, her device: apps that are folders, used by her with two tools and by the user in a window."""
 
 import base64
+import dataclasses
 import json
 import re
 import sys
@@ -11,7 +12,7 @@ import requests
 from conftest import MILK, turn, wait_for
 
 from sentientmilk_framework import BrainError, guides
-from sentientmilk_framework.lactea import blocks
+from sentientmilk_framework.lactea import Action, App, Kind, blocks
 from sentientmilk_framework.testing import tool_call
 from sentientmilk_framework.toolkits import ToolError
 
@@ -794,7 +795,7 @@ def test_many_pictures_of_one_source_are_a_row_that_opens_in_pages(brain, device
 def test_the_guide_to_writing_an_app_makes_one_that_works(brain, device):
     """Its own example, installed as she would, used by both, and every icon it names is drawn by MilkChan."""
     guide = guides.original("apps")
-    manifest, code = re.search(r"^plugin\.json\n(.*?)\n\napp\.py\n(.*?)\n\n- ctx\.records", guide, re.S | re.M).groups()
+    manifest, code = re.search(r"^plugin\.json\n(.*?)\n\napp\.py\n(.*?)\n\n- App\(", guide, re.S | re.M).groups()
     folder = brain.work / "books"
     folder.mkdir()
     (folder / "plugin.json").write_text(manifest, encoding="utf-8")
@@ -813,3 +814,31 @@ def test_the_guide_to_writing_an_app_makes_one_that_works(brain, device):
     assert said[2] == "Dune is on the list." and "Pages: 600" in said[3]
     assert brain.client.lactea_open("books")["blocks"][0]["items"][0]["title"] == "Dune"
     assert {name for name in blocks.KINDS} <= set(re.findall(r"\w+", guide.split("- Blocks", 1)[1]))
+    for kind in (App, Action, Kind):  # the order it takes them in, as the guide says it
+        named = [value.split("=")[0] for value in re.search(rf"{kind.__name__}\((\w+, .*?)\)[;.]", guide).group(1).split(", ")]
+        assert named == [field.name for field in dataclasses.fields(kind)][:len(named)]
+
+
+def test_a_search_that_finds_nothing_shows_what_there_is(brain, device):
+    device.do("notes", "new", {"title": "Wifi", "text": "Sparrow"})
+    said = device.do("notes", "search", {"words": "password of the guests"})
+    assert "Wifi" in str(said.blocks) and "all of these words" in str(said.blocks)
+    brain.provider.replies += ["ok"]
+    brain.client.turn("milk", "main", "where I left the car", image=photo("red"))
+    kept_pictures(brain, 1)
+    assert "where I left the car" in shown_find(brain, "parking ticket")
+
+
+def test_only_what_she_has_seen_leaves_the_home_screen(brain, device):
+    """The place a notification leads to, opened or listed on a screen of the app; the others wait on."""
+    add_app(brain)
+    device.do("shelf", "add", {"title": "Dune"})
+    for title, place in (("Dune is due", "Dune"), ("Solaris is due", "Solaris"), ("The shelf is full", "")):
+        device.notify("shelf", "due", title, "", place)
+    waiting = lambda: [n["title"] for n in device.notifications()]  # noqa: E731
+    device.open("shelf", "", by="user")
+    device.open("shelf", "Solaris")  # its screens list Dune too
+    assert waiting() == ["The shelf is full"]
+    device.notify("shelf", "due", "Ubik is due", "", "Ubik")
+    device.open("shelf")
+    assert waiting() == ["Ubik is due"]  # this screen has no Ubik: she has not seen it

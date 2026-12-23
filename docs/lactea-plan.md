@@ -97,7 +97,7 @@ Runs.start_device_turn(app, session, context) -> (run, listener)
 - Not important: nothing in any prompt, tool result or note mentions it until she opens Lactea.
 - `POST /v1/lactea/notify` with `Authorization: Bearer <the app's key>`; the key is made on request in Settings and opens nothing else.
 
-- [ ] Tests: `test_important_starts_a_turn_when_she_is_free`, `test_important_is_seen_between_two_steps`,
+- [x] Tests: `test_important_starts_a_turn_when_she_is_free`, `test_important_is_seen_between_two_steps`,
   `test_the_rest_waits_and_nothing_mentions_it`, `test_the_toggle_changes_what_the_next_one_does`,
   `test_several_reach_her_together_once`, `test_with_no_app_open_it_waits_for_one`, `test_a_restart_neither_loses_nor_repeats`,
   `test_snooze_and_dismiss`, `test_a_posted_one_needs_its_apps_key`, `test_the_lock_screen_survives_a_removed_app`.
@@ -108,7 +108,7 @@ Runs.start_device_turn(app, session, context) -> (run, listener)
   last problem are the device's records. A hanging one is not started again and is shown as such.
 - `Device.tell(event, data)`: apps that declare `hears={"picture": f}` get it, off the caller's thread, errors logged.
 
-- [ ] Tests: `test_a_check_runs_when_due_and_never_calls_the_model`, `test_a_hanging_check_holds_nothing_up`,
+- [x] Tests: `test_a_check_runs_when_due_and_never_calls_the_model`, `test_a_hanging_check_holds_nothing_up`,
   `test_a_failing_check_is_shown_in_settings`, `test_checks_go_on_with_no_app_connected`.
 
 ### Task 4: Settings, and the user's side
@@ -119,7 +119,7 @@ Runs.start_device_turn(app, session, context) -> (run, listener)
   `POST /v1/lactea/notifications` {dismiss | snooze}. Client: `lactea()`, `lactea_open`, `lactea_do`, `lactea_notifications`.
   Every change publishes `lactea.changed` to hosts that are connected, without a stored notification.
 
-- [ ] Tests: `test_settings_shows_every_app_and_kind`, `test_she_may_toggle_but_not_trust_or_remove`,
+- [x] Tests: `test_settings_shows_every_app_and_kind`, `test_she_may_toggle_but_not_trust_or_remove`,
   `test_the_user_does_over_http_what_she_does_with_tools`, `test_a_change_is_heard_by_the_window`. Commit.
 
 ### Task 5: Notes, with the guides
@@ -129,7 +129,7 @@ Runs.start_device_turn(app, session, context) -> (run, listener)
   function. `guides.text(name, **values)` reads the user's version (a record of Notes) or the file. Folder "Guides" shows
   them; only the user edits, with `restore`.
 
-- [ ] Tests: `test_notes_from_both_sides_say_who_wrote_them`, `test_a_guide_reaches_her_exactly_as_before` (system prompt equal to
+- [x] Tests: `test_notes_from_both_sides_say_who_wrote_them`, `test_a_guide_reaches_her_exactly_as_before` (system prompt equal to
   the one before the move), `test_the_users_edit_of_a_guide_reaches_her`, `test_she_cannot_edit_a_guide`, `test_restore`.
 
 ### Task 6: Calendar in place of the schedule tools
@@ -141,7 +141,7 @@ Runs.start_device_turn(app, session, context) -> (run, listener)
 - Gone: `toolkits/schedule.py`, "schedule" in every toolkit list. Followed through: `rewind.py` (an action with `undone=True` is undone), panel, CLI, evals,
   MilkChan `services/brain.py`, `sprites/events.py`, `chat_format.py`, `chat_controls.py`, mobile labels.
 
-- [ ] Tests: the schedule tests rewritten to the app, plus `test_remind_me_is_one_call`, `test_an_entry_says_whose_it_is`,
+- [x] Tests: the schedule tests rewritten to the app, plus `test_remind_me_is_one_call`, `test_an_entry_says_whose_it_is`,
   `test_a_due_entry_waits_when_not_important`, `test_going_back_removes_entries_made_since`.
 
 ### Task 7: Keys
@@ -152,7 +152,7 @@ Runs.start_device_turn(app, session, context) -> (run, listener)
   (`App.logins`), and types only when the field's own frame is on the login's site. The same checks as `secret` apply after that,
   and the page's echo is hidden the same way.
 
-- [ ] Tests: `test_no_password_in_any_reply_event_or_file`, `test_it_types_only_on_its_site`, `test_not_in_a_frame_of_another_site`,
+- [x] Tests: `test_no_password_in_any_reply_event_or_file`, `test_it_types_only_on_its_site`, `test_not_in_a_frame_of_another_site`,
   `test_a_made_password_is_never_shown`, `test_deleting_asks`.
 
 ### Task 8: Gallery
@@ -160,7 +160,7 @@ Runs.start_device_turn(app, session, context) -> (run, listener)
 - `Loop._attach`, `Runs.log_input` and `Runs._log_steer` tell the device `picture` {host, session, event, index, source, path?}. The id is the picture's hash.
 - Rows grouped by chat and source. `open` gives her the picture. `check` hourly: file gone and record there, link to the record; both gone, no row.
 
-- [ ] Tests: `test_every_source_leaves_a_link`, `test_the_same_picture_is_one_row`, `test_she_reads_rows_and_opens_one`,
+- [x] Tests: `test_every_source_leaves_a_link`, `test_the_same_picture_is_one_row`, `test_she_reads_rows_and_opens_one`,
   `test_dead_links_go_and_moved_ones_follow`, `test_a_deleted_chat_takes_its_pictures`.
 
 ### Task 9: the window in MilkChan
@@ -170,7 +170,7 @@ Runs.start_device_turn(app, session, context) -> (run, listener)
   off the UI thread. `lactea_blocks.py`: chat cards reused from `visual.py`, new: rows, fields, toggles, buttons, month, picture.
 - The user gets asked nothing for their own actions except where the action asks (delete a login).
 
-- [ ] Tests offscreen: every kind of block draws and answers, an unknown kind shows its text, a slow or dead brain leaves the window usable,
+- [x] Tests offscreen: every kind of block draws and answers, an unknown kind shows its text, a slow or dead brain leaves the window usable,
   a source scan that finds no app's name in the window. Render each screen and look at it.
 
 ### Task 10: move the data, live checks, final pass, ship

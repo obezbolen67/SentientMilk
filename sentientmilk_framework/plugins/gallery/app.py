@@ -132,23 +132,28 @@ def _newest(pictures: dict) -> list:
     return sorted(pictures.items(), key=lambda item: -item[1][0]["at"])
 
 
+def _groups(ctx, pictures: dict) -> list:
+    """The first screen's rows: what came together is one."""
+    groups = {}
+    for id, places in _newest(pictures):
+        groups.setdefault(_group(places[0]), []).append((id, places))
+    rows = []
+    for group in groups.values():
+        id, places = group[0]
+        row = _row(ctx, id, places)
+        if len(group) > 1:
+            row.update(title=f"{len(group)} pictures", place=f"from/{id}")
+        rows.append({**row, "title": f"{_chat(ctx, places[0])}: {row['title']}", "note": f"from {_source(ctx, places[0])}"})
+    return rows
+
+
 def look(ctx, place):
     kind, _, where = place.partition("/")
     pictures = _pictures(ctx)
     if not place:
-        groups = {}
-        for id, places in _newest(pictures):
-            groups.setdefault(_group(places[0]), []).append((id, places))
-        rows = []
-        for group in groups.values():
-            id, places = group[0]
-            row = _row(ctx, id, places)
-            if len(group) > 1:
-                row.update(title=f"{len(group)} pictures", place=f"from/{id}")
-            rows.append({**row, "title": f"{_chat(ctx, places[0])}: {row['title']}", "note": f"from {_source(ctx, places[0])}"})
         return Screen("Gallery", [
             {"type": "fields", "action": "find", "button": "Find", "items": [{"name": "words", "label": "Find"}]},
-            {"type": "rows", "items": rows}])
+            {"type": "rows", "items": _groups(ctx, pictures)}])
     id, _, start = where.partition("/")
     if kind not in ("from", "picture") or id not in pictures or (start and not start.isdigit()):
         raise ToolError(f"Gallery has no place {place!r}: its screens name the places, picture/<id> and from/<id>.")
@@ -177,6 +182,10 @@ def find(ctx, words):
         text = " ".join([first["about"], first["path"], first["source"], _chat(ctx, first)]).lower()
         if all(word in text for word in wanted):
             rows.append(_row(ctx, id, places, note=f"from {_source(ctx, first)}, {_chat(ctx, first)}") if len(rows) < PAGE else None)
+    if not rows:  # the words are those it came with, not what it shows: what there is says more than nothing
+        return Screen(f"Pictures with {words!r}", [
+            {"type": "text", "text": "None came with all of these words. The newest there are:"},
+            {"type": "rows", "items": _groups(ctx, _pictures(ctx))[:PAGE]}])
     more = len(rows) - PAGE
     return Screen(f"Pictures with {words!r}", [
         {"type": "rows", "items": [row for row in rows if row]},
