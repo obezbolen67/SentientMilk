@@ -41,6 +41,7 @@
   const SCENE = 100;  // things a scene lists before the rest go to part=
   const GLYPHS = /[\uE000-\uF8FF]|[\uDB80-\uDBFF][\uDC00-\uDFFF]/g;  // icon fonts' glyphs: pictures, not words
   // per view: every line with an id gets its box; where this world's window is in the tab's (a frame of another site)
+  let asks = false;  // the page read has a password field
   let boxes = false, origin = [0, 0];
 
   const clean = text => (text || '').replace(GLYPHS, '').replace(/\s+/g, ' ').trim();
@@ -289,7 +290,7 @@
       extra = ' (options: ' + listed.map(o => cut(clean(o.text), 40)).join(' | ') +
         (options.length > listed.length ? ` | … ${options.length - listed.length} more` : '') + ')';
     } else if (tag === 'input' || tag === 'textarea') {
-      if (el.type === 'password') value = el.value ? `(${el.value.length} characters)` : null;
+      if (el.type === 'password') { asks = true; value = el.value ? `(${el.value.length} characters)` : null; }
       else if (!['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'file'].includes(el.type))
         value = el.value ? cut(el.value.replace(/\s+/g, ' '), full ? 2000 : 120) : null;
       if (el.type === 'range') extra = ` (${el.min || 0}-${el.max || 100})`;
@@ -315,7 +316,7 @@
 
   function build(root, options) {
     const lines = [], labels = {}, full = !!options.full;
-    let line = null;
+    let line = null, forShow = false;
     const flush = () => {
       if (line && line.parts.some(p => typeof p !== 'string' || p.trim())) lines.push(line);
       line = null;
@@ -358,6 +359,15 @@
         return;
       }
       const display = style(el).display, block = !INLINE.has(display);
+      if (block && !r && !forShow && el.getAttribute('aria-hidden') === 'true' &&
+          ![...el.querySelectorAll('*')].some(child => active(child) && shown(child))) {  // else it reads as the page's own
+        head('for show (the page hides it from screen readers; no link, button or field in it)', depth);
+        forShow = true;
+        walk(el, depth + 1);
+        forShow = false;
+        flush();
+        return;
+      }
       if (tag === 'iframe' || tag === 'frame') {
         const doc = safeDoc(el), title = clean(el.title || el.name || '');
         if (!doc || !doc.body) {
@@ -595,6 +605,7 @@
         if (!root) return {gone: true};
       }
       let built;
+      asks = false;
       try { built = build(root || document.documentElement, {full: !!options.full, texts: !!options.texts}); }
       finally { boxes = false; }
       let text = built.lines.map(item => '  '.repeat(item.depth) + item.text).join('\n');
@@ -603,7 +614,7 @@
         text += `${text ? '\n' : ''}(This view misses most of the page's ${all} characters of words: browser_read ` +
           'reads them, and a picture shows the page.)';
       const doc = document.documentElement;
-      return {text, labels: built.labels,
+      return {text, labels: built.labels, asks,
               next, title: document.title, url: location.href,
               scroll: [Math.round(scrollY), Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0),
                        innerHeight, innerWidth]};

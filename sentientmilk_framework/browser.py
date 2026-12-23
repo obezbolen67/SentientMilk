@@ -57,6 +57,12 @@ READ_CHARS = 20_000
 TAB_IDS = 10_000  # ids each tab of a conversation has before it could reach the next tab's
 STEPS = ("click", "fill", "type", "key", "hover", "scroll", "drag", "upload", "wait", "open", "back", "forward",
          "reload", "dialog", "auth", "save", "close", "show")
+ASKS = ("(This page asks for a password. If the user gave you one, or told you to make an account, go on with that. If not, "
+        "what you were asked for is behind it, and your next step is show, then your reply: ask them to sign in there, or "
+        "whether you may make an account of your own. The site's other addresses, its source and its requests are no way "
+        "in: leave them.)")
+SCRIPT = 60.0  # s a script of hers may run
+WHOLE_TAB = ("close", "show")  # steps for a tab, not for what is in it
 SIGN_IN = {"auth.username": "username", "auth.password": "password"}  # browser_secrets' targets in a sign-in box
 GLANCE = 4  # page pixels a pixel of a glance (the small grey picture an act compares) stands for, each way
 SHADE = 32  # grey levels a glance's pixel moves by to count as changed
@@ -66,6 +72,9 @@ UNTIL = 20.0  # s a wait for a part to change waits at most, when not told
 NOT_LINKED = ("The user's Chrome did not connect to you: SentientMilk opened it, but its extension did not answer in "
               f"{CONNECT_WAIT:.0f} s (it may not be added to that Chrome yet, or it holds another code). Tell the user: "
               "SentientMilk's Tools > Her browser > Your Chrome says how.")
+NOT_ADDED = ("The user's Chrome has SentientMilk's extension in none of its profiles (or turned off), so nothing was "
+             "opened, and trying again will not help. Tell the user: SentientMilk's Tools > Her browser > Your Chrome "
+             "says how to add it to the profile they use.")
 UNPLUGGED = ("The user disconnected their Chrome from you (Disconnect in SentientMilk's extension): your tabs there "
              "stay open, but you cannot use it until they connect it again. Ask them.")
 LINK_LOST = ("The user's Chrome let go of you (it closed, or SentientMilk restarted): your tabs there are taken up "
@@ -120,6 +129,10 @@ class CdpError(Exception):
     pass
 
 
+class NoAnswer(ToolError):
+    """Chrome did not answer a command in its time."""
+
+
 def find_browser(configured: str = "") -> Optional[str]:
     """Chrome, else Edge: the one set in the panel, or where their installers put them."""
     if configured:
@@ -140,6 +153,35 @@ def find_browser(configured: str = "") -> Optional[str]:
         if found:
             return found
     return None
+
+
+def profiles_with_extension(command: str) -> Optional[List[str]]:
+    """The profiles (their folders) of the user's Chrome or Edge that have the extension on, the last used first: a
+    link opens in the last used one, which may not have it. None when that cannot be told."""
+    # shortcut: Windows' folders only, elsewhere the last used profile opens as before; add theirs when asked for
+    place = {"chrome.exe": r"Google\Chrome\User Data", "msedge.exe": r"Microsoft\Edge\User Data"}.get(
+        Path(command).name.lower()) if os.name == "nt" else None
+    if not place:
+        return None
+    from .extension import EXTENSION_ID
+
+    root = Path(os.environ.get("LOCALAPPDATA", "")) / place
+    try:
+        known = json.loads((root / "Local State").read_text(encoding="utf-8"))["profile"]
+        profiles = known["info_cache"]
+        having = []
+        for name in profiles:
+            for file in ("Secure Preferences", "Preferences"):
+                if (root / name / file).is_file():
+                    entry = json.loads((root / name / file).read_text(encoding="utf-8")).get(
+                        "extensions", {}).get("settings", {}).get(EXTENSION_ID)
+                    if entry and not entry.get("disable_reasons") and entry.get("state") != 0:
+                        having.append(name)
+                        break
+        return sorted(having, key=lambda name: (name != known.get("last_used"), -profiles[name].get("active_time", 0)))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:  # Chrome's own files: their shape may change
+        logger.warning("Cannot tell which Chrome profile has the extension: %s", exc)
+        return None
 
 
 def version_of(command: str) -> str:
@@ -371,7 +413,7 @@ class Wire:
                 return None  # its answer comes when the dialog closes, and is dropped
             if time.monotonic() > deadline:
                 self._waiting.pop(number, None)
-                raise ToolError(f"The browser did not answer in {timeout:.0f} s ({method}).")
+                raise NoAnswer(f"The browser did not answer in {timeout:.0f} s ({method}).")
         if slot[1] is None:
             raise BrowserGone()
         if "error" in slot[1]:
@@ -415,6 +457,7 @@ class Tab:
         self.dialog: Optional[dict] = None
         # Chrome's own sign-in boxes (HTTP auth) waiting: one for each site or proxy and realm, with its requests
         self.auth: List[dict] = []
+        self.asked = None  # the page (document) whose password field she was told about
         self.signed: set = set()  # requests answered with a username and password: asked again, they were refused
         self.handed = False  # its sign-in boxes are the user's (show), until her next call there
         self.paying: Optional[int] = None  # the document where she pressed an approved pay (its dialog may pay)
@@ -642,7 +685,8 @@ class Browser:
         if not command:
             raise BrainError("no_browser", "There is no Chrome or Edge on this computer", http_status=409)
         before, asked = self.link, time.monotonic()
-        desktops.start([command, self.bridge.connect_url()])  # on the user's screen: it is theirs
+        profile = [f"--profile-directory={name}" for name in (profiles_with_extension(command) or [])[:1]]
+        desktops.start([command, *profile, self.bridge.connect_url()])  # on the user's screen: it is theirs
         # it connected, or the Chrome already connected says its page opened
         took = lambda: self.link not in (None, before) or self.bridge.confirmed > asked  # noqa: E731
         while not took() and time.monotonic() < asked + wait:
@@ -659,6 +703,8 @@ class Browser:
                 return
             if self.bridge.disconnected:
                 raise ToolError(UNPLUGGED)
+            if profiles_with_extension(self.command() or "") == []:
+                raise ToolError(NOT_ADDED)
             try:
                 self.connect_chrome(CONNECT_WAIT)
             except BrainError as exc:
@@ -955,6 +1001,13 @@ class Browser:
         name = str(name or "").strip().lower()
         return f"t{name}" if name.isdigit() else name
 
+    @classmethod
+    def _meant(cls, steps, tab: str) -> str:
+        """The tab an act works in: the one its first step names, when that step is for a whole tab (close t2)."""
+        first = steps[0] if isinstance(steps, list) and steps and isinstance(steps[0], dict) else {}
+        whole = str(first.get("action", "")).strip().lower() in WHOLE_TAB
+        return cls._name(first["target"]) if whole and first.get("target") else tab
+
     def _tabs_line(self, key: str, besides: Optional[Tab] = None) -> str:
         tabs = [t for t in self._owner(key)["tabs"].values() if t is not besides]
         if not tabs:
@@ -977,7 +1030,8 @@ class Browser:
     def seen(self, run: dict, arguments: dict) -> dict:
         """A browser call as the rules and the user see it: the site it acts on, and what each id is."""
         owner = self.owners.get(_key(run["app"], run["session"])) or {"tabs": {}, "current": None}
-        tab = owner["tabs"].get(self._name(arguments.get("tab")) or owner["current"] or "")
+        tab = owner["tabs"].get(self._name(self._meant(arguments.get("steps"), arguments.get("tab")))
+                                or owner["current"] or "")
         if arguments.get("url"):
             site = site_of(arguments.get("url"))
         else:
@@ -1279,9 +1333,18 @@ class Browser:
         if tab.mime == "application/pdf":
             note = (note + " " if note else "") + ("This tab shows a PDF: the step save (text: a name ending .pdf) "
                                                    "keeps the document itself.")
-        lines = self._head(tab) + ([note] if note else []) + [data["text"] or "(The page shows nothing.)"]
+        lines = (self._head(tab) + ([note] if note else []) + [data["text"] or "(The page shows nothing.)"]
+                 + self._asks(tab, data))
         other = self._tabs_line(tab.owner, besides=tab)
         return "\n".join(lines + ([other] if other else []))
+
+    @staticmethod
+    def _asks(tab: Tab, data: dict) -> List[str]:
+        """That a page asks for a password, and whose that is: once for each page, when it first does."""
+        if not data.get("asks") or tab.asked == tab.document:
+            return []
+        tab.asked = tab.document
+        return [ASKS]
 
     def _changes(self, tab: Tab, document: int, data: dict) -> tuple:
         """What an act changed in the page's words (the page as a whole when it is another page or most of it
@@ -1379,7 +1442,11 @@ class Browser:
                 try:
                     return page.wire.call("Runtime.evaluate", {"expression": expression, "returnByValue": True,
                                                                "awaitPromise": True, "replMode": True,
-                                                               "userGesture": True}, page.session, 60, until=page.held)
+                                                               "userGesture": True}, page.session, SCRIPT,
+                                          until=page.held)
+                except NoAnswer:
+                    raise ToolError(f"The script still ran after {SCRIPT:.0f} s, so what it gives is lost. To wait for a "
+                                    "page, use browser_act's step wait (text: words that will show, or a target).")
                 except CdpError as exc:
                     raise ToolError(f"The script could not run: {exc}")
 
@@ -1457,7 +1524,7 @@ class Browser:
             raise ToolError("steps is empty: give the steps to do, e.g. [{\"action\": \"click\", \"target\": \"e5\"}]"
                             + (". A picture alone is browser_view's (picture=true)." if picture else "."))
         notes: List[str] = []
-        with self.using(ctx, tab) as page:
+        with self.using(ctx, self._meant(steps, tab)) as page:
             self._front(page)
             if page.seen is None and not (page.dialog or page.auth):  # nothing to compare with yet: what it shows now
                 page.seen = (page.document, self._view(page)["text"].splitlines())
@@ -1476,6 +1543,8 @@ class Browser:
                     said = f"{number}. auth"
                 rest = f"Steps {number + 1}-{len(steps)} did not run" if number < len(steps) else ""
                 try:
+                    if action in WHOLE_TAB and target and self._name(target) != page.name:
+                        raise ToolError(f"this call works in {page.name}: {action} {target} in a call of its own.")
                     if action == "show":
                         return ToolResult("\n".join(notes + [f"{said}: " + self.show(ctx, page)] +
                                                     ([rest + ": go on once the user is done."] if rest else [])))
@@ -1505,7 +1574,9 @@ class Browser:
                     if rest:
                         notes.append(rest + ".")
                     break
-                if rest and site_of(page.url) != site:  # what was allowed was for the site it started on
+                # what was allowed was for the site it started on; a step for the whole tab does nothing to a site
+                if rest and site_of(page.url) != site and \
+                        str(coming.get("action", "")).strip().lower() not in WHOLE_TAB:
                     notes.append(f"{rest}: the tab went to another site ({site_of(page.url)}), so act again there.")
                     break
             if page.ended:
@@ -1520,7 +1591,7 @@ class Browser:
             painted = self._repainted(page, glance, still, picture) if page.document == document else []
             if still and painted:  # it is not true that nothing changed
                 words = words.replace("Nothing changed on the page.", "").strip()
-            lines = self._head(page) + notes + ([words] if words else []) + painted
+            lines = self._head(page) + notes + ([words] if words else []) + self._asks(page, data) + painted
             images = []
             if picture and page.holds():
                 lines.append("(No picture: this page holds what the user typed for you, which a picture could show.)")
@@ -2284,14 +2355,24 @@ class Browser:
         return False
 
     def _wait(self, ctx, tab: Tab, text: str, amount, target=None) -> str:
-        """For words to show; for a part of the page to change (``target``); without either, until the page has
-        finished loading (at once when it has)."""
+        """For words to show; for a part of the page to change (``target``); without either, the seconds she gives,
+        or until the page has finished loading (at once when it has)."""
         try:
             seconds = float(amount or (20 if text else UNTIL if target else SETTLE))
         except (TypeError, ValueError):
             raise ToolError("amount is how many seconds to wait at most: a number.")
         if target and not text:
             return self._wait_change(ctx, tab, str(target), seconds)
+        if not text and amount:
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                if tab.dialog:
+                    return "a dialog opened"
+                if tab.auth:
+                    return "a sign-in box opened"
+                if ctx.pause(min(0.25, max(0.0, deadline - time.monotonic()))):
+                    return f"stopped waiting: {ctx.interruption()}"
+            return f"waited {seconds:g} s"
         if not text:
             deadline = time.monotonic() + seconds
             while not self._settle(tab, min(1.0, deadline - time.monotonic()), after=False):

@@ -93,6 +93,11 @@ fetch('/api'); fetch('/missing'); setTimeout(() => { throw new Error('boom') }, 
     "/app": """<!doctype html><title>App</title><div style="display:contents"><input placeholder="Search and Filter"
  oninput="out.textContent = 'filter ' + this.value"><table><tr><td>Germany Central (Frankfurt)</td><td>Subscribed</td>
 </tr><tr><td>Singapore</td><td>Not subscribed</td></tr></table><p id=out>no filter</p></div>""",
+    # a demo that is only to look at, beside what the page really has; and a part behind a dialog, still to be used
+    "/landing": """<!doctype html><title>Landing</title><a href="/form">Sign in</a><div aria-hidden=true>
+<p>Mara polishes a mug.</p><p>What do you do?</p></div><p>Made with care.</p>
+<div aria-hidden=true><p>Behind a dialog</p><button>Buy</button></div>""",
+    "/login": """<!doctype html><title>Log in</title><input type=password aria-label=Password>""",
     "/late": """<!doctype html><title>Late</title><body><script>setTimeout(() => document.body.innerHTML =
  '<h1>Ready</h1><button>Go</button>', 1500)</script>""",  # an app that draws itself once its scripts ran
     "/inert": "<!doctype html><title>Inert</title><div aria-hidden=true>" + "<p>Milk is kept cold here.</p>" * 30 +
@@ -217,6 +222,7 @@ def stand_in(folder, patch):
         return process
 
     patch.setattr(desktops, "start", opened)
+    patch.setattr(browser, "profiles_with_extension", lambda command: None)  # never the user's own profiles
     return chrome
 
 
@@ -303,6 +309,24 @@ def test_an_app_that_draws_itself_late_is_waited_for_and_a_wait_ends_once_loaded
     began = time.monotonic()
     waited = kit.browser_act.func(ctx, [{"action": "wait"}])
     assert "1. wait: the page has loaded" in waited and time.monotonic() - began < 2
+    began = time.monotonic()  # the seconds she asks for are waited, however still the page is
+    waited = kit.browser_act.func(ctx, [{"action": "wait", "amount": 3}])
+    assert "1. wait: waited 3 s" in waited and time.monotonic() - began >= 3
+
+
+def test_a_page_that_asks_for_a_password_says_once_whose_that_is(web, site):
+    ctx = context(web, "asks")
+    page = kit.browser_open.func(ctx, site + "/login")
+    assert (browser.ASKS in page) and browser.ASKS not in kit.browser_view.func(ctx).text
+    assert browser.ASKS not in kit.browser_open.func(ctx, site + "/terms")
+
+
+def test_a_script_that_runs_on_says_how_to_wait(web, site, monkeypatch):
+    ctx = context(web, "runs-on")
+    kit.browser_open.func(ctx, site + "/terms")
+    monkeypatch.setattr(browser, "SCRIPT", 1.0)
+    with pytest.raises(ToolError, match="step wait"):
+        kit.browser_script.func(ctx, "await new Promise(() => {})")
 
 
 def test_words_screen_readers_skip_are_read_when_they_show(web, site):
@@ -589,6 +613,35 @@ def test_only_the_lead_puts_a_tab_in_front_of_the_user(web, site):
     shown = kit.browser_act.func(lead, [{"action": "show"}, {"action": "click", "target": "e1"}])
     assert f"Your tab t1 ({site}/form) is in front of the user" in shown and "Steps 2-2 did not run" in shown
     assert kit.browser_view.func(lead).text.startswith("t1 · Sign up")  # still hers
+
+
+def test_a_step_for_a_whole_tab_is_for_the_tab_it_names(web, site):
+    ctx = context(web, "whole")
+    kit.browser_open.func(ctx, site + "/form")
+    kit.browser_open.func(ctx, site + "/terms", new_tab=True)
+    assert kit.browser_view.func(ctx, "t1").text.startswith("t1 · Sign up")  # she is in t1 now
+    closed = kit.browser_act.func(ctx, [{"action": "close", "target": "t2"}])
+    assert "t2 closed" in closed and "Now in t1 · Sign up" in closed
+    with pytest.raises(ToolError, match="There is no tab t2"):
+        kit.browser_act.func(ctx, [{"action": "close", "target": "t2"}])
+    kit.browser_open.func(ctx, site + "/terms", new_tab=True)  # in the middle of a call, it is not another tab's
+    page = kit.browser_act.func(ctx, [{"action": "reload"}, {"action": "close", "target": "t1"}])
+    assert "this call works in t3" in page and set(web.brain.browser.owners["cli/whole"]["tabs"]) == {"t1", "t3"}
+
+
+def test_a_sign_in_on_another_site_is_shown_in_the_call_that_opens_it(web, site):
+    ctx = context(web, "crossing")
+    kit.browser_open.func(ctx, site + "/form")
+    other = site.replace("127.0.0.1", "localhost")
+    shown = kit.browser_act.func(ctx, [{"action": "open", "text": other + "/terms"}, {"action": "show"}])
+    assert f"Your tab t1 ({other}/terms) is in front of the user" in shown
+
+
+def test_what_is_only_to_look_at_is_said_to_be(web, site):
+    lines = kit.browser_open.func(context(web, "landing"), site + "/landing").splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("for show ("))
+    assert lines[at + 1:at + 3] == ["  Mara polishes a mug.", "  What do you do?"]
+    assert "Made with care." in lines and "Behind a dialog" in lines  # that one has a button
 
 
 def test_a_minimized_window_of_hers_is_read_and_pictured(web, site):

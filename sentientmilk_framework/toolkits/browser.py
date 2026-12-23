@@ -14,13 +14,13 @@ STEP = {
                                               "close", "show"]},  # browser.STEPS
         "target": {"type": "string", "description": "An id from the latest view (e5), or a point "
                                                     "\"x,y\" in page pixels of the tab's window (as in its picture "
-                                                    "and the view's boxes)."},
+                                                    "and the view's boxes); close, show: a tab (t2), empty for this one."},
         "text": {"type": "string", "description": "fill: what the field holds after (an option's text for a "
                                                   "select, true/false for a checkbox); type: text to type; key: keys "
                                                   "(Enter, Tab, Escape, ctrl+a, shift+Tab, several with spaces); "
                                                   "scroll: down, up, top or bottom; wait: words to wait for (none, "
-                                                  "with a target: until that part changes; neither: until the page "
-                                                  "has loaded); "
+                                                  "with a target: until that part changes; neither: the seconds "
+                                                  "in amount, or until the page has loaded); "
                                                   "open: the address; dialog: a prompt's answer; auth: a username you "
                                                   "know; save: a file name in the working folder (.pdf, .png, .jpg, "
                                                   ".html, .mhtml)."},
@@ -32,8 +32,8 @@ STEP = {
                                                   "box (browser_secrets, target auth.username)."},
         "to": {"type": "string", "description": "drag: where it ends (an id or \"x,y\")."},
         "files": {"type": "array", "items": {"type": "string"}, "description": "upload: the files' paths."},
-        "amount": {"type": "number", "description": "scroll: screens (1 if not given); wait: seconds at most "
-                                                    "(20 if not given)."},
+        "amount": {"type": "number", "description": "scroll: screens (1 if not given); wait: seconds, at most "
+                                                    "with text (20 if not given) or a target."},
         "accept": {"type": "boolean", "description": "dialog: true to accept (OK), false to dismiss (Cancel); auth: false "
                                                     "cancels Chrome's sign-in box."},
         "double": {"type": "boolean", "description": "click: a double click."},

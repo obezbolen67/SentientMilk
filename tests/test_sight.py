@@ -26,4 +26,10 @@ def test_an_act_tells_what_changed_and_what_was_made_anew_only_while_it_keeps_it
     turned = [before[0], 'e5 item "July"', 'e6 item "June"', 'e7 item "May"'] + before[4:]
     said, still = sight.words_changed(before, turned, "page")  # sorted: she is told the order
     assert not still and said.splitlines()[-3:] == ["+ " + line for line in turned[1:4]]
+    placed = [f'e{n} piece @{n * 10},500 10x10' for n in range(1, 5)] + ["words"] * 9  # scrolled: one line, not eight
+    scrolled = [line.replace(",500 ", ",283 ") for line in placed]
+    assert sight.words_changed(placed, scrolled, "page") == (
+        "Moved together by +0,-217, else as before: e1, e2, e3, e4.", False)
+    one = [placed[0].replace("@10,500", "@40,500")] + placed[1:]  # a piece that moved: where from, where to
+    assert sight.words_changed(placed, one, "page")[0].splitlines()[1:] == ["- " + placed[0], "+ " + one[0]]
     assert sight.words_changed(None, ["a"], "page") == ("The page now:\na", False)
