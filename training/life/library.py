@@ -5,7 +5,9 @@ things she could do and three lights: what could really be going on behind the s
 then happens for each of the five, as facts. Nothing here says whether any of it is good or bad.
 
 A storyline is four moments over days, or a talk: four in a row, minutes apart, with the same light behind them all. In a
-talk the reaction to what she did and the next message are one text, as in an app, where a person writes only once.
+talk the reaction to what she did and the next message are one text, as in an app, where a person writes only once. In a third
+kind what she did decides how a matter stands between them, in one of three ways, and those are the lights of its later
+moments: the same words arrive however it stands, and only what she remembers tells her what they mean.
 
     python -m training.life.library FOLDER OUT.pt --model api:mongodb/voyage-4-large
     python -m training.life.library FOLDER OUT.pt --model Qwen/Qwen3-Embedding-0.6B
@@ -29,6 +31,7 @@ KINDS = ("warm", "playing", "neutral", "busy", "hurting", "hostile", "pushing", 
 WAYS = ("say", "work", "wait", "ask", "refuse", "leave")
 NUMBERS = ("likes_M", "playful", "pushy", "respects_no", "patience", "open", "talkative", "reliable")
 IDEAS, LIGHTS, LONG = 5, 3, 4  # moments in a storyline
+STANDINGS = ("A", "B", "C")  # ways a matter can stand between them, where a storyline has such: its later moments' lights
 HELD_PEOPLE = (6, 8, 10)  # met only in the exam: one rude with love, one who tests her, one who forgets her
 HELD_STORIES = 10  # of everyone else's storylines, every tenth is held back too
 
@@ -53,7 +56,7 @@ def tensors(folder, embed):
 
     def at(text):
         return texts.setdefault(text.strip(), len(texts))
-    rows = {k: [] for k in ("words", "seen", "less", "ideas", "ways", "days", "hour", "kind", "they", "minutes", "facts", "likes")}
+    rows = {k: [] for k in ("words", "seen", "less", "ideas", "ways", "days", "hour", "kind", "they", "minutes", "facts", "likes", "leaves")}
     for story in stories:
         talk = "lights" in story
         for m, following in zip(story["moments"], [*story["moments"][1:], None]):
@@ -72,6 +75,7 @@ def tensors(folder, embed):
             rows["minutes"].append([[float(t["minutes"]) for t in x] for x in then])
             rows["facts"].append([[[f in t["facts"] for f in FACTS] for t in x] for x in then])
             rows["likes"].append([[float(t["likes_M"]) for t in x] for x in then])
+            rows["leaves"].append([[STANDINGS.index(t["leaves"]) if "leaves" in t else -1 for t in x] for x in then])
     kept = {k: torch.tensor(v) for k, v in rows.items()}
     every = [t for t, _ in sorted(texts.items(), key=lambda x: x[1])]
     vectors = embed(every[1:])

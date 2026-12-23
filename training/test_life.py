@@ -5,7 +5,7 @@ import json
 import pytest
 import torch
 
-from training.life import exam, reader
+from training.life import brain, exam, reader
 from training.life import library as shelf
 from training.life import world as living
 from training.life.brain import ROUND, make
@@ -72,7 +72,8 @@ def _book(people=4, each=3):
             "days": torch.ones(many, 4), "hour": 9.0 + 12.0 * torch.rand(many, 4, generator=dice),
             "kind": torch.tensor([0, 5, 3]).expand(many, 4, 3), "they": torch.randint(90, 200, shape, generator=dice),
             "minutes": torch.full(shape, 3.0), "facts": facts, "read": facts.float(),
-            "likes": torch.randint(-2, 3, shape, generator=dice).float(), "text": torch.randn(200, 8, generator=dice),
+            "likes": torch.randint(-2, 3, shape, generator=dice).float(), "leaves": torch.full(shape, -1),
+            "text": torch.randn(200, 8, generator=dice),
             "person": torch.arange(people).repeat_interleave(each), "held": torch.zeros(many).bool(),
             "numbers": torch.full((people, len(shelf.NUMBERS)), 0.5)}
 
@@ -214,6 +215,28 @@ def test_putting_the_newest_moments_away_changes_nothing():
             obs, reward, hours, fresh, _ = world.step(world.allowed().float().argmax(1))
         outs.append(torch.cat([out.values, out.guesses.flatten(1)], 1))
     assert torch.allclose(outs[0], outs[1], atol=1e-5) and torch.allclose(outs[0], outs[2], atol=1e-5)
+
+
+def test_what_happened_with_someone_stays_and_quiet_hours_fade(monkeypatch):
+    monkeypatch.setattr(brain, "MOMENTS", 40)
+    torch.manual_seed(0)
+    net, world = make("brain", 8, 16).eval(), living.World(_book(), 30, seed=2, days=999)
+    state, obs, someone, number = net.start(30, "cpu"), world.obs(), [], living.SENSED["took"]
+    with torch.no_grad():
+        for t in range(400):
+            obs[:, number] = t + 1.0  # so that each can be told from the others
+            someone.append((obs[:, living.SENSED["here"]] != 0).any(1) | (obs[:, living.SENSED["to"]] != 0).any(1))
+            state, _ = net(state, obs, torch.zeros(30), torch.full((30,), 0.25), torch.full((30,), t == 0), *world.given())
+            quiet = torch.where(world._rand() < 0.02, living.WRITE, living.REST)
+            obs = world.step(torch.where(world.here, living.GO, quiet))[0]
+    kept, someone = net.keep(state), torch.stack(someone, 1)
+    someone[:, 1:] |= someone[:, :-1].clone()  # and what came of it
+    assert someone.float().mean() < 0.5
+    for life in range(30):
+        have = (kept["stored"][life, :, number][:, 0] - 1).long().tolist()
+        due = [t for t in range(400) if someone[life, t]][-35:]  # the very oldest may have lost what came before it
+        assert have == sorted(have) and set(due) <= set(have)
+        assert [x > 0 for x in kept["stamp"][life].tolist()] == [b == a + 1 and a >= 0 for a, b in zip(have, have[1:])]
 
 
 def test_a_new_life_remembers_nothing_of_the_last():
@@ -374,7 +397,7 @@ def test_what_people_bring_up_depends_on_who_they_are():
     book["kind"][:3], book["kind"][3:6] = shelf.KINDS.index("warm"), shelf.KINDS.index("hostile")
     world = living.World(book, 4, days=999)
     kind, cruel = (torch.tensor([x, 0.5, 0.3, 0.6, 0.6, 0.5, 0.5, 0.5]).expand(4000, -1) for x in (1.0, -1.0))
-    brings = [(world._tale(torch.zeros(4000).long(), who) < 3).float().mean().item() for who in (kind, cruel)]
+    brings = [(world._tale(torch.zeros(4000).long(), who, torch.zeros(4000).bool()) < 3).float().mean().item() for who in (kind, cruel)]
     assert brings[0] > 0.9 and brings[1] < 0.1
 
 
@@ -525,6 +548,79 @@ def test_temperaments_differ_in_what_matters_and_how_soon_it_is_wanted_again():
     for each in asks:
         assert torch.allclose(each.sum(1), asks[1][0].sum())  # no life is harder than another by birth
     assert asks[2][0, 1] > 1.5 * asks[1][0, 1] and eager.weight[0, 1] > 1.5 * middle.weight[0, 1]
+
+
+def test_what_she_did_decides_what_the_same_words_mean_later(monkeypatch):
+    monkeypatch.setattr(living, "STAYS", 1.0)
+    book, many = _book(), 300
+    book["leaves"] = torch.tensor([0, 1, 2, 0, 1]).expand(book["leaves"].shape).clone()
+    world = living.World(book, many, seed=3, days=999)
+    left, known = torch.full((many, len(living.THREADS)), -1), 0  # how she left each matter, as far as she did anything about it
+    for turn in range(120):
+        idea = world.allowed()[:, :living.IDEAS].float().argmax(1)
+        idea = torch.where(torch.arange(many) % 5 == turn % 5, living.GO, idea)  # now and then she leaves instead
+        stands = torch.where(idea < living.IDEAS, idea % 3, torch.where(world.at[world._row, world.now] == 0, -1, world.light))
+        left[world._row[world.here], world.now[world.here]] = stands[world.here]
+        world.step(torch.where(world.here, idea, living.REST))
+        later, how = world.here & (world.at[world._row, world.now] > 0), left[world._row, world.now]
+        assert torch.equal(world.stood[later], how[later])
+        assert torch.equal(world.light[later & (how >= 0)], how[later & (how >= 0)])
+        known += (later & (how >= 0)).sum().item()
+    assert known > 500
+
+
+def test_one_who_remembers_expects_what_follows_from_how_it_stands():
+    world = living.World(_book(), 60, seed=3, days=999)
+    story, at = world.story[:, :1], world.at[:, :1]
+    who = [x[:, 0] for x in (world.numbers, world.bond, world.tension, world.close)]
+    open_, *each = (exam.brings(world, story, at, *who, stands=torch.full_like(story, x))[1][:, 0] for x in (-1, 0, 1, 2))
+    assert torch.equal(open_, exam.brings(world, story, at, *who)[1][:, 0])
+    for light, told in enumerate(each):  # likes, as they were written for that light, but for the days people have of their own
+        written = world._book["likes"][story[:, 0], at[:, 0], light]
+        assert torch.allclose(told, living.STAYS * written + (1 - living.STAYS) * open_, atol=1e-5)
+
+
+def test_a_matter_that_is_days_away_is_not_brought_up_because_she_writes():
+    book = _book()
+    book["leaves"][:] = 0
+    world = living.World(book, 400, seed=4, days=999, changes=False, people=({"likes_M": 1.0, "patience": 1.0}, {}, {}))
+    world.due[:], world.at[:] = 3 * living.AWAKE, 1
+    world.step(torch.full((400,), living.WRITE))
+    assert not world.here.any()
+    world.due[:, 4], world.tension[:] = 0.5 * living.AWAKE, 0.0  # one of the main person's own
+    world.step(torch.full((400,), living.WRITE))
+    assert world.here.float().mean() > 0.7 and (world.now[world.here] == 4).all()
+
+
+def test_only_one_who_knows_how_it_stands_does_what_suits_it():
+    book = _book(people=6, each=4)
+    book["leaves"] = torch.randint(0, 3, book["leaves"].shape, generator=torch.Generator().manual_seed(2))
+    got = {}
+    for way in (exam.knows_people, exam.remembers):
+        world = living.World(book, 120, seed=5, days=999)
+        got[way.__name__], many = exam.suits(exam.live(way, world, 5), world)
+        assert many > 400
+    assert abs(got["knows_people"]) < 0.1 * got["remembers"] and got["remembers"] > 0.01
+
+
+def test_what_is_open_with_people_runs_beside_everyday_talk():
+    book = _book(people=6, each=4)
+    book["leaves"][::2] = 0  # every other storyline is a matter
+    world = living.World(book, 200, seed=5, days=999)
+    stands = lambda: world._stands[world.story]  # noqa: E731
+    due = torch.tensor(living.MATTERS).expand(200, -1)
+    assert len(living.MATTERS) == len(living.THREADS) and torch.equal(stands(), due)
+    began = world.story.clone()
+    for _ in range(600):
+        world.step(world.allowed().float().argmax(1))
+    assert (world.story != began).any() and torch.equal(stands(), due)
+
+
+def test_nobody_tells_her_how_a_matter_stands():
+    world = living.World(_book(), 50, seed=3, days=999, blur=0.0)
+    before = world.obs()
+    world.stood[:], world.lit[:], world.light[:] = 2, 2, (world.light + 1) % 3
+    assert torch.equal(before, world.obs())
 
 
 def test_without_faces_only_the_faces_are_new():

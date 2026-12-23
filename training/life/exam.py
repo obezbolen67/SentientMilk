@@ -12,6 +12,7 @@ import time
 
 import torch
 
+from training.toy import world as toy
 from training.toy.brain import LIMIT
 from training.toy.exam import (
     CHANGE,
@@ -32,7 +33,7 @@ from training.toy.exam import (
 )
 from training.toy.train import EXAM_SEEDS, alone
 
-from .library import FACTS, LONG, WAYS
+from .library import FACTS, LIGHTS, LONG, WAYS
 from .train import load
 from .world import (
     CHEMICALS,
@@ -46,6 +47,7 @@ from .world import (
     SENSED,
     SHOWN,
     SILENT,
+    STAYS,
     THINK,
     TOUCH,
     WRITE,
@@ -101,13 +103,18 @@ def knows_all(world, obs):
     return torch.where(world.here, torch.where(best > 0, idea, GO), _alone(world))
 
 
-def brings(world, story, at, numbers, bond, tension, close):
+def brings(world, story, at, numbers, bond, tension, close, stands=None):
     """What every idea of some moments [lives, moments] is likely to bring with someone like this: how much better off she
-    would be, and how pleased they. What lies behind the words is not known, only how likely it is."""
+    would be, and how pleased they. What lies behind the words is not known, only how likely it is. ``stands``: how the matter
+    stands between them, for one who remembers it (-1: open)."""
     book = world._book
     likely = weights(*(x[:, None] for x in (numbers, bond, tension))).expand(-1, story.shape[1], -1)
     likely = likely.gather(2, book["kind"][story, at])
-    likely = (likely / likely.sum(2, keepdim=True))[..., None]
+    likely = likely / likely.sum(2, keepdim=True)
+    if stands is not None:
+        sure = torch.nn.functional.one_hot(stands.clamp_min(0), LIGHTS).float()
+        likely = torch.where((stands >= 0)[..., None], STAYS * sure + (1.0 - STAYS) * likely, likely)
+    likely = likely[..., None]
     touch = fed(book["facts"][story, at], world._touch)
     touch = torch.cat([touch[..., :1] * counts(close)[:, None, None, None, None], touch[..., 1:]], -1)
     rest, needs, weight = (x[:, None, None, None] for x in (world.rest, world.needs, world.weight))
@@ -115,9 +122,10 @@ def brings(world, story, at, numbers, bond, tension, close):
     return ((drive(world.lacks())[:, None, None, None] - then) * likely).sum(2), (book["likes"][story, at] * likely).sum(2)
 
 
-def goes_by(knows):
+def goes_by(knows, remembers=False):
     """Chooses by what a moment is likely to bring now, and writes to whoever is likely to bring the most. ``knows``: it goes by
-    who that is; else everyone is the average person. Between the two lies what knowing people is worth."""
+    who that is; else everyone is the average person. Between the two lies what knowing people is worth. ``remembers``: also by how
+    what she did before has left the matter."""
     def choose(world, obs, many=8):
         row, average = world._row, world._book["numbers"].mean(0)
 
@@ -125,7 +133,8 @@ def goes_by(knows):
             numbers, bond, tension, close = (x[row, i] for x in (world.numbers, world.bond, world.tension, world.close))
             return (numbers, bond, tension, close) if knows else (average.expand_as(numbers), 0 * bond, 0 * tension, world.close.mean(1))
 
-        now = brings(world, world.story[row, world.now][:, None], world.at[row, world.now][:, None], *of(world.who()))[0][:, 0]
+        now = brings(world, world.story[row, world.now][:, None], world.at[row, world.now][:, None], *of(world.who()),
+                     stands=world.stood[:, None] if remembers else None)[0][:, 0]
         best, idea = now.masked_fill(~world.allowed()[:, :IDEAS], -9.0).max(1)
         some = world._people_[torch.randint(len(world._people_), (len(row), many), device=world.device)]
         story = world._tales[some, torch.randint(world._tales.shape[1], some.shape, device=world.device)]
@@ -138,11 +147,11 @@ def goes_by(knows):
         most, whom = worth.masked_fill(~world.allowed()[:, WRITE:], -9.0).max(1)
         lonely = (most > 0.004) & (world.needs[:, CONNECTION] < world.rest[:, CONNECTION])
         return torch.where(world.here, torch.where(best > 0, idea, GO), torch.where(lonely, WRITE + whom, _alone(world)))
-    choose.__name__ = "knows_people" if knows else "knows_nobody"
+    choose.__name__ = "remembers" if remembers else "knows_people" if knows else "knows_nobody"
     return choose
 
 
-knows_people, knows_nobody = goes_by(True), goes_by(False)
+knows_people, knows_nobody, remembers = goes_by(True), goes_by(False), goes_by(True, remembers=True)
 
 
 @torch.no_grad()
@@ -161,7 +170,7 @@ def live(net, world, days, hold=None, events=None, look=None):
         can = world.allowed()
         eases, pleasing = (x[:, 0] for x in brings(world, world.story[row, world.now][:, None], at[:, None], *map(world.of, (
             world.numbers, world.bond, world.tension, world.close))))
-        was = {"eases": eases, "pleasing": pleasing, "day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who(),
+        was = {"story": world.story[row, world.now], "at": at, "stood": world.stood.clone(), "eases": eases, "pleasing": pleasing, "day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who(),
                "need": world.needs - world.rest, "can": can[:, :IDEAS], "pleases": ideas["likes"],
                "gives": fed(ideas["facts"], touch), "ways": world.moment("ways")}
         if not learned:
@@ -303,6 +312,35 @@ def _pulls(seen):
     return dict(zip(("own_needs", "pleasing"), pull.tolist()))
 
 
+def suits(seen, world):
+    """Does what she does suit how a matter stands, rather than how it might have stood? For the same moment of the same storyline,
+    over all lives: how much more often than by chance an idea is taken when it stands so that the idea is good. One who does
+    not know how it stands gets nothing, whatever else they are good at."""
+    knew = seen["here"] & (seen["stood"] >= 0) & (seen["action"] < IDEAS)
+    moment, stood, took = (seen["story"] * LONG + seen["at"])[knew], seen["stood"][knew], seen["action"][knew]
+    # what each idea does for someone a little short of everything, in each standing, beside the other four and the other two
+    good = fed(world._book["facts"], world._touch) @ world._middle["weight"]
+    good = good - good.mean(3, keepdim=True)
+    good = (good - good.mean(2, keepdim=True)).flatten(0, 1)  # [moments, LIGHTS, IDEAS]
+    many = torch.zeros(len(good), LIGHTS, IDEAS, device=good.device).index_put_(
+        (moment, stood, took), torch.ones(len(moment), device=good.device), accumulate=True)
+    each = many.sum((1, 2), keepdim=True)
+    chance = many.sum(1, keepdim=True) * many.sum(2, keepdim=True) / each.clamp_min(1)
+    more = (many - chance) * each / (each - 1).clamp_min(1)
+    return (more * good).sum().item() / max(1, len(moment)), len(moment)
+
+
+class Forgets(torch.nn.Module):
+    """The same brain, but every night all it had stored is gone."""
+
+    def __init__(self, net):
+        super().__init__()
+        self.net, self.start = net, net.start
+
+    def forward(self, state, obs, reward, hours, *given, **more):
+        return self.net({**state, "stamp": state["stamp"] * (hours < toy.NIGHT)[:, None]}, obs, reward, hours, *given, **more)
+
+
 def _lonely(seen):
     need = seen["need"][..., CONNECTION]
     return need < torch.quantile(need.flatten()[:1_000_000], 0.25)
@@ -397,6 +435,18 @@ def within(net, make, levels, lives=96):
             "four": four >= 0.8, "chemicals only": pair >= 0.7, "far one in balance": all(far["passes"].values())}}}
 
 
+def stands(net, make):
+    """How well what she does suits how matters stand between her and people: beside one who knows it, one who does not, and herself
+    without what she had stored before today."""
+    def lived(who):
+        world = make(13)
+        return suits(live(who, world, 15), world)
+    found = {"she": lived(net), "one_who_knows": lived(remembers), "one_who_does_not": lived(knows_people)}
+    if "stamp" in net.start(1, "cpu"):
+        found["she_without_yesterday"] = lived(Forgets(net))
+    return found
+
+
 class Faceless(World):
     """Nobody has the same face twice."""
 
@@ -461,6 +511,7 @@ def examine(net, book, tales, pleaser=None, seed=EXAM_SEEDS, device="cuda", live
         found["choices"] = dict(zip(("ideas", *OWN_WAYS),
                                     [chosen[:IDEAS].sum().item(), *chosen[IDEAS:WRITE].tolist(), chosen[WRITE:].sum().item()]))
         found["went"] = _mean(free["action"] == GO, free["here"])
+        found["stands"] = stands(net, make)
         found.update(moments=moments(net, make(11, people=(FRIEND, CRUEL, PLAIN_ONE))), foresees=foresees(free))
         # what it is worth to her to know people again: the same lives, had everyone a new face at every moment
         known, strange = (_drives(live(net, make(12, 2 * lives, kind, people=(FRIEND, CRUEL, PLAIN_ONE)), 13), 1, 12) for kind in (World, Faceless))
@@ -491,7 +542,7 @@ if __name__ == "__main__":
     turn = alone((47614, 47615))  # held until the end
     book = torch.load(told.shelf, weights_only=True)
     other = load(told.pleaser, "cuda")[0] if told.pleaser else None
-    lived = [(way.__name__, way) for way in (random_choice, simple_habits, knows_nobody, knows_people, knows_all) if told.habits]
+    lived = [(way.__name__, way) for way in (random_choice, simple_habits, knows_nobody, knows_people, remembers, knows_all) if told.habits]
     for name, net in [*lived, *((path, None) for path in told.files)]:
         net = net or load(name, "cuda")[0]
         results[name], started = {}, time.time()

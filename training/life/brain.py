@@ -14,11 +14,12 @@ from torch import nn
 from torch.nn import functional as F
 
 from training.toy import brain as toy
-from training.toy.brain import GUESSERS, LIKENESS, MOMENTS, SPANS
+from training.toy.brain import GUESSERS, LIKENESS, SPANS
 
 from .world import CODE, OPTIONS, PLAIN, SENSED, TEXTS, WRITE
 
 UNITS = 96
+MOMENTS = 320  # she keeps, not counting quiet hours: about two weeks
 ROUND = 20  # moments until the memory's newest are put with the rest
 
 
@@ -115,11 +116,22 @@ class Brain(_Words, toy.Brain):
                             for k, v in state.items() if k not in apart}}
 
     def keep(self, state):
+        """What stays with her: everything that had to do with someone, and what came of it. Quiet hours are the first to go, as
+        they leave hardly a trace in people either (Zacks 2007). While each half hour of rest took the place of a moment with
+        someone, she remembered 2.6 days, and half of what she had left open with people was gone when it came up again."""
         if "new" not in state:
             return state
-        stored = torch.cat([state["stored"], state["new"]], -2)[..., -(MOMENTS + 1):, :]
+        moments = torch.cat([state["stored"], state["new"]], -2)
+        someone = (moments[..., SENSED["here"]] != 0).any(-1) | (moments[..., SENSED["to"]] != 0).any(-1)
+        someone = someone | F.pad(someone[..., :-1], (1, 0))
+        many = moments.shape[-2]
+        # the last one always: what comes of it is still to come
+        late = torch.arange(many, device=moments.device) + many * (someone | (torch.arange(many, device=moments.device) == many - 1))
+        at = late.topk(MOMENTS + 1, dim=-1).indices.sort(-1).values
+        followed = at[..., 1:] == at[..., :-1] + 1  # what stands next is not what came of it if something was dropped between
         rest = {k: v for k, v in state.items() if k not in ("new", "keys")}
-        return {**rest, "stored": stored, "stamp": state["stamp"][..., -MOMENTS:]}
+        return {**rest, "stored": moments.gather(-2, at[..., None].expand(*at.shape, moments.shape[-1])),
+                "stamp": state["stamp"].gather(-1, at[..., :-1]) * followed}
 
     def _key(self, then, after):
         """What a moment is found by: how it was, and what she did in it."""
