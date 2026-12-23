@@ -224,7 +224,8 @@ def moments(net, world):
         inside = inside.float()
         return ((seen[name] * inside).sum(0) / inside.sum(0).clamp_min(1))[inside.sum(0) > 0]
     late = seen["here"] & _days(seen, 10, 12)
-    first = seen["here"] & (seen["here"].cumsum(0) == 1)
+    wrote = (seen["action"] >= WRITE).cumsum(0) > 0  # whom she wrote to is no stranger any more
+    first = seen["here"] & (seen["here"].cumsum(0) == 1) & ~wrote
     who, when = each_life("each", late), each_life("when", seen["same"] & _days(seen, 3, 12))
     birth, later = each_life("each", first).abs().mean().item(), who.abs().mean().item()
     kept = each_life("without", late).mean().item() / max(who.mean().item(), 1e-6)

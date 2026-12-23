@@ -30,6 +30,7 @@ OPTIONS = WRITE + OTHERS
 SINGLE, UNSEEN, STAYS, MORE = 0.5, 0.6, 0.85, 0.35
 PATIENCE = NUMBERS.index("patience")
 CODE, SHOWN, FASTER = 8, 2, 0.5  # numbers in a person's code; ideas at first; written days to days lived
+QUIET = 6.0  # how many times longer people stay away in the quietest life than in the busiest
 LONGEST = 2.0  # hours of waiting for an answer that she lives through as one
 MOVED = 1.2  # how far a person's liking is moved at birth: the same voice is kinder or crueler in another life
 # Closeness: what company does to connection, good or bad, from a stranger and from the closest there can be; how fast it
@@ -120,9 +121,10 @@ class World(toy.World):
 
     def _due(self, story, at, now, first, bond=0.0):
         """When a storyline's moment comes, in waking hours since birth. ``first``: it begins anew, within two days, or up to
-        four with someone she treated badly (``bond``)."""
+        four with someone she treated badly (``bond``); in a quiet life later still. When people always came by themselves, to whom
+        she wrote hardly mattered (2026-12-23)."""
         book = self._book
-        late = torch.where(first, ((3 - 4 * bond) * self._rand(*story.shape)).floor(), (book["days"][story, at] * FASTER).ceil())
+        late = torch.where(first, ((3 - 4 * bond) * self._rand(*story.shape) * self.quiet[:, None]).floor(), (book["days"][story, at] * FASTER * self.quiet[:, None]).ceil())
         after = (book["hour"][story, at] - self.wake[:, None]) % 24.0
         # asleep at that hour: just before she sleeps or just after she wakes, whichever is nearer
         after = torch.where(after > AWAKE, torch.where(after < 20.0, AWAKE - 0.3, 0.1), after)
@@ -145,7 +147,7 @@ class World(toy.World):
             **self._character(), "cast": cast, "numbers": numbers, "code": self._bell(n, OTHERS, CODE) / CODE ** 0.5,
             "bond": torch.zeros(n, OTHERS, device=self.device), "close": torch.zeros(n, OTHERS, device=self.device),
             "to": torch.zeros(n, CODE, device=self.device), "tension": torch.zeros(n, OTHERS, device=self.device),
-            "wake": (middle - AWAKE / 2) % 24.0, "needs": 0.3 + 0.5 * self._rand(n, len(NEEDS)), "hour": zero.clone(),
+            "wake": (middle - AWAKE / 2) % 24.0, "quiet": QUIET ** self._rand(), "needs": 0.3 + 0.5 * self._rand(n, len(NEEDS)), "hour": zero.clone(),
             "day": none.clone(), "progress": none.clone(), "work": zero.clone(), "took": zero.clone(),
             "here": zero.bool(), "now": none.clone(), "light": none.clone(), "all": zero.bool(),
             "order": self._rand(n, IDEAS).argsort(1), "way": torch.full_like(none, len(WAYS) + REST - IDEAS),
@@ -154,11 +156,12 @@ class World(toy.World):
             "story": self._tale(cast.gather(1, thread), numbers[self._row[:, None], thread]),
             "at": torch.zeros(n, len(THREADS), device=self.device).long(),
         }
-        kept, self.wake = getattr(self, "wake", None), new["wake"]
+        kept = {k: getattr(self, k, None) for k in ("wake", "quiet")}
+        self.wake, self.quiet = new["wake"], new["quiet"]
         start = torch.zeros(n, len(THREADS), device=self.device)
         new["due"] = self._due(new["story"], new["at"], start, torch.ones_like(start).bool())
-        if kept is not None:
-            self.wake = kept
+        if kept["wake"] is not None:
+            self.wake, self.quiet = kept["wake"], kept["quiet"]
         return new
 
     def moment(self, name):

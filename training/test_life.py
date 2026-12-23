@@ -459,6 +459,7 @@ def test_good_company_makes_close_and_who_was_close_is_not_let_go_of_at_once():
     book["facts"][:] = False
     book["facts"][..., living.ANSWERED] = True
     world = living.World(book, 64, seed=5, days=999, changes=False)
+    world.quiet[:] = 1.0
     for _ in range(150):
         world.step(torch.where(world.here, world.allowed()[:, :living.IDEAS].float().argmax(1), living.REST))
     close = world.close.max(1).values
@@ -485,3 +486,13 @@ def test_to_whom_she_could_write_reaches_only_her_memory():
     with torch.no_grad():
         out = net(net.start(8, "cpu"), world.obs(), torch.zeros(8), torch.full((8,), 0.25), torch.ones(8).bool(), *world.given())[1]
     assert torch.allclose(out.worths[:, :, living.WRITE:], out.worths[:, :, living.WRITE:living.WRITE + 1].expand(-1, -1, living.OTHERS), atol=1e-6)
+
+
+def test_in_some_lives_people_seldom_come():
+    world = living.World(_book(), 600, seed=7, days=999)
+    met = 0
+    for _ in range(250):
+        met = met + world.here.float()
+        world.step(torch.where(world.here, living.GO, living.REST))
+    busy, quiet = met[world.quiet < 1.5].mean(), met[world.quiet > 4.0].mean()
+    assert busy > 1.5 * quiet > 0
