@@ -6,8 +6,8 @@ import pytest
 from conftest import turn, wait_for
 
 from sentientmilk_framework import context, scheduler
+from sentientmilk_framework.plugins.calendar import app as schedule_kit
 from sentientmilk_framework.testing import tool_call
-from sentientmilk_framework.toolkits import schedule as schedule_kit
 
 
 def test_a_task_works_in_its_own_session_and_reports_back(brain):
@@ -182,10 +182,11 @@ def test_a_one_off_runs_once_and_then_reads_as_done(brain):
 
 
 def test_creating_a_schedule_from_chat_needs_approval(brain):
-    brain.provider.replies += [tool_call("schedule_create", {"when": "every 2h", "text": "drink water"}, "s1"), "Set."]
+    brain.provider.replies += [tool_call("lactea_do", {"app": "calendar", "action": "add", "values": {
+        "when": "every 2h", "title": "water", "note": "drink water"}}, "s1"), "Set."]
     asked = []
     brain.client.turn("cli", "main", "remind me to drink water", on_approval=lambda e: asked.append(e) or "allow")
-    assert asked[0]["name"] == "schedule_create"
+    assert asked[0]["arguments"]["what"] == "calendar.add"
     schedule = brain.client.schedules('cli')[0]
     assert schedule['payload']['text'] == 'drink water' and schedule['execution_session'].startswith('schedule-')
     assert "every 2h, next" in schedule_kit.describe(schedule)

@@ -41,7 +41,7 @@ COPIED_SETTINGS = ("provider", "api_key", "base_url", "model", "light_model", "w
                    "claude_model", "claude_light_model", "claude_effort")
 LOG = "SENTIENTMILK_EVAL_LOG"  # where an eval on the hidden desktop prints (see _out_of_sight)
 FOLLOW_UP = 300  # seconds a chat's jobs and agents have, after its reply, to end and call it back
-DEFAULT_TOOLKITS = ["files", "shell", "web", "todo", "agents", "schedule"]  # and memory, as every app
+DEFAULT_TOOLKITS = ["files", "shell", "web", "todo", "agents", "lactea"]  # and memory, as every app
 
 
 def load(names: Optional[List[str]] = None) -> List[dict]:

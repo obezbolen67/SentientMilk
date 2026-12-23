@@ -167,7 +167,7 @@ APP = App("Notes", "note", "notes of yours and the user's, and the guides to you
                                                                 "folder?": "Folder"}),
     Action("undo", "put back what the last change replaced", undo, {"note": NOTE}),
     Action("delete", "delete one", delete, {"note": NOTE}, ask=_is_the_users),
-    Action("search", "find notes with these words", search, {"words": "Words"}),
+    Action("search", "find notes with these words", search, {"words": "Words"}, undone=True),
     Action("pin", "keep one on top, or no longer", pin, {"note": NOTE, "on?": {"type": "boolean"}}),
     Action("write_guide", "change a guide", write_guide, {"guide": "Its name", "text": "The whole new text"}, users=True),
     Action("restore_guide", "bring back the original", restore_guide, {"guide": "Its name"}, users=True)])

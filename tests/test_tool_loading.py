@@ -38,7 +38,7 @@ def test_requests_carry_its_own_tools_and_list_a_plugins(brain):
     turn(brain, "cli", "and now?")
     first, *others = brain.provider.sent
     assert {"memory_save", "memory_forget", "files_read", "files_edit", "files_write", "shell_stop", "agent_start",
-            "schedule_create", "tools_search", "tools_load"} <= set(sent_names(first))
+            "lactea_do", "tools_search", "tools_load"} <= set(sent_names(first))
     assert not any(name.startswith("github_") for name in sent_names(first))
     assert all(other["tools"] == first["tools"] for other in others)  # one tool list: the cache keeps hitting
     listed = system(first).split("## YOUR TOOLS", 1)[1]
@@ -102,11 +102,11 @@ def test_tools_search_ranks_by_what_tools_do(brain):
     turn(brain, "cli", "search")
     results = tool_results(brain.provider.sent[-1])
     first = results["s"].splitlines()[0]
-    assert first.startswith("schedule_") and "ready" in first
+    assert first.startswith("lactea_do") and "ready" in first  # by what her device's apps say
     assert "load it" in results["g"].splitlines()[0]
-    assert results["q"].splitlines()[0].startswith("schedule_")  # short words ("I", "a", "of") match nothing
+    assert "lactea_do" in results["q"]  # short words ("I", "a", "of") match nothing
     catalog = results["all"]
-    assert "files_read" in catalog and "ready" in catalog and "schedule_delete" in catalog
+    assert "files_read" in catalog and "ready" in catalog and "lactea_do" in catalog
 
 
 def test_many_mcp_tools_are_listed_by_toolkit_and_found_by_search(brain, monkeypatch):

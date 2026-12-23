@@ -79,7 +79,8 @@ Only a check that calls `notify(...)` can lead to anything she hears of.
 
 **Calendar replaces the schedule tools.** The scheduler underneath stays, so existing schedules simply appear there. An
 entry remembers whose it is. One the user asked for is a promise and says so when it rings; one of her own is hers to
-do, move or drop.
+do, move or drop. An entry has a conversation of its own, so an important one starts there at its time even when she works in
+another chat, as before.
 
 **Notes hold the tool guides.** The texts that explain her tools become ready-made notes in a folder "Guides", and are the
 only copy. Each still comes to her with its tool, so she need not look it up. Only the user edits a guide, with a button

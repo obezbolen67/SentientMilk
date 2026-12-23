@@ -125,16 +125,16 @@ class Toolset:
         rank = {kit: index for index, kit in enumerate(self.order)}
         return [groups[kit] for kit in sorted(groups, key=lambda kit: rank.get(kit, len(rank)))]
 
-    def search(self, query: str, limit: int) -> List[Tool]:
-        """Tools ranked by the query's words: in the name counts most, then the toolkit, then the description
-        and parameters (at the start of a word, so "remind" finds "reminders")."""
+    def search(self, query: str, limit: int, profile: dict) -> List[Tool]:
+        """Tools ranked by the query's words: in the name counts most, then the toolkit, then the description,
+        parameters and guide (at the start of a word, so "remind" finds "reminders")."""
         words = [_stem(w) for w in re.findall(r"\w+", query.lower()) if len(w) >= 3 or w.isdigit()]  # not "a", "to"
         ranked = []
         for index, t in enumerate(self.tools + self.deferred):
             if t.name in META_TOOLS:
                 continue
             kit = f"{t.toolkit} {self.kits.get(t.toolkit, '')}".lower()
-            text = f"{t.description} {json.dumps(t.parameters, ensure_ascii=False)}".lower()
+            text = f"{t.description} {json.dumps(t.parameters, ensure_ascii=False)} {t.guide_for(profile)}".lower()
             score = sum(3 * (w in t.name.lower()) + 2 * (w in kit) + bool(re.search(rf"\b{re.escape(w)}", text))
                         for w in words)
             if score:
@@ -167,7 +167,7 @@ def meta_tools(toolset: Toolset) -> List[Tool]:
                 if t.name not in META_TOOLS:
                     groups.setdefault(toolset.kit_label(t.toolkit), []).append("  " + toolset.line(t))
             return "\n".join(f"{kit}:\n" + "\n".join(lines) for kit, lines in groups.items())
-        found = toolset.search(query, max(1, int(limit or 5)))
+        found = toolset.search(query, max(1, int(limit or 5)), ctx.profile)
         return "\n".join(toolset.line(t) for t in found) or "No tool matches. Try other words, or an empty query."
 
     @tool(readonly=True, args={"names": {"type": "array", "items": {"type": "string"},

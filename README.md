@@ -115,8 +115,7 @@ client.declare_app("jarvis",
     environment="You run the user's smart home. Replies are spoken aloud.",
     persona="You are Jarvis, dry and precise.",  # the default; the user may change it
     signals={"mood": {"options": ["calm", "pleased", "concerned"]}},  # optional
-    toolkits=["web", "schedule", "tasks"],  # every app has memory
-    rules={"allow": ["schedule_create"]})
+    toolkits=["web", "lactea", "tasks"])  # every app has memory
 result = client.turn("jarvis", "main", "Lights off, please.", context={"user": "Tony"},
                      on_event=print)  # text.delta, tool.start/end, retry, compacting, cleared, ... as they happen
 print(result["reply"], result["signals"], result["tools"])
@@ -213,7 +212,7 @@ for notification in client.events("jarvis"):  # finished tasks and jobs, due sch
 | `todo` | `todo_write` |
 | `memory` (every app) | `memory_save`, `memory_forget`: this session's memory, in its own turns |
 | `agents` | `agent_start`, `agent_message`, `agents_wait`, `agents_status`, `agent_stop` |
-| `schedule` | `schedule_create`, `schedule_list`, `schedule_update`, `schedule_delete` |
+| `lactea` | `lactea_open`, `lactea_do`: her device, with Calendar, Notes, Settings and any app a plugin adds ([docs/lactea.md](docs/lactea.md)) |
 | `mcp:<server>` | the server's tools, as `mcp__<server>__<tool>` |
 | `plugins` | `plugin_list`, `plugin_install`, `plugin_reload`: the model writes its own plugins (installing always asks) |
 | `skills` | `skill_use` (sent with every request, like Claude's Skill tool), `skill_list`, `skill_delete`: her skills (see Skills) |

@@ -35,7 +35,7 @@ CLI_DECLARATION = {
     "name": "SentientMilk",
     "environment": "You are talking with the user in a text terminal on their computer. Format replies as short "
                    "Markdown; show commands and code in fenced blocks.",
-    "toolkits": ["files", "shell", "web", "todo", "agents", "schedule", "skills", "mcp:*"],
+    "toolkits": ["files", "shell", "web", "todo", "agents", "lactea", "skills", "mcp:*"],
 }
 
 

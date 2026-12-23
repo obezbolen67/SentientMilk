@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 STOP_WAIT = 10  # seconds the work being stopped has to end before its files are restored
 # Calls whose effects a return takes back, or that only touch the work it stops.
-UNDONE = {"files_write", "files_edit", "skill_delete", "todo_write", "schedule_create", "agent_start", "agent_message",
+UNDONE = {"files_write", "files_edit", "skill_delete", "todo_write", "agent_start", "agent_message",
           "task_progress"}
 BUSY = "She is still working in this chat: stop her first, or wait."
 
@@ -209,9 +209,10 @@ def _kept(brain, app: str, session: str, later: List[dict], work: dict) -> List[
     counts: Dict[str, int] = {}
     for event in events:
         tool_ = tools.get(event["name"])
-        if event["status"] == "ok" and event["name"] not in UNDONE and not (tool_ and tool_.readonly) \
+        name = tool_.leaves(brain, event["arguments"]) if tool_ and tool_.leaves else event["name"]
+        if name and event["status"] == "ok" and name not in UNDONE and not (tool_ and tool_.readonly) \
                 and not is_session_call(event):
-            counts[event["name"]] = counts.get(event["name"], 0) + 1
+            counts[name] = counts.get(name, 0) + 1
     return [{"name": name, "count": count} for name, count in counts.items()]
 
 

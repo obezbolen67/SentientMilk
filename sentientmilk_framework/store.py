@@ -627,11 +627,15 @@ class Store:
                           "('queued', 'working', 'input_required') LIMIT 1", (app, session)).fetchone():
                 raise ValueError('The scheduled conversation is busy; this occurrence remains queued')
             payload = found['payload']
+            mine = payload.get('mine')
             options = {'input': [{'type': 'event', 'name': 'scheduled',
-                'text': f"Scheduled instructions: {payload['title']}. Complete them and report the result here.",
+                'text': (f"An entry of your own in your calendar: {payload['title']}. Nobody asked you for it: do it, move it "
+                         "or let it go." if mine else
+                         f"Scheduled instructions: {payload['title']}. Complete them and report the result here."),
                 'data': {'schedule': found['schedule'], 'occurrence': occurrence,
                          'scheduled_at': found['scheduled_at'], 'timezone': payload['timezone'], 'late': found['late']}},
-                {'type': 'text', 'text': payload['text']}], 'context': context, 'reply': 'required',
+                {'type': 'text', 'text': payload['text']}], 'context': context,
+                'reply': 'optional' if mine else 'required',
                 'occurrence': occurrence, 'schedule': found['schedule']}
             if max_steps is not None:
                 options['max_steps'] = max_steps
@@ -640,8 +644,9 @@ class Store:
             return run, True
 
     def queue_schedule(self, schedule: int, expected: float, now: float, next_at: Optional[float],
-                       late: bool = False, skip: bool = False) -> Optional[dict]:
-        """The due claim, occurrence, wakeup and next time commit together; retries cannot lose or duplicate work."""
+                       late: bool = False, skip: bool = False, waits: Optional[dict] = None) -> Optional[dict]:
+        """The due claim, occurrence, wakeup and next time commit together; retries cannot lose or duplicate work.
+        ``waits``: it does not run her; this notification waits on her device instead."""
         with self._db() as db:
             row = db.execute('SELECT app, payload, next_at, enabled FROM schedules WHERE id = ?',
                              (schedule,)).fetchone()
@@ -650,15 +655,18 @@ class Store:
             app, payload = row[0], json.loads(row[1])
             active = db.execute("SELECT id, status, payload FROM schedule_occurrences WHERE schedule = ? "
                                 "AND status IN ('pending', 'started')", (schedule,)).fetchone()
-            state = 'skipped' if skip or (active and active[1] == 'started') else 'pending'
-            if active and active[1] == 'pending' and not skip:
+            if waits and not skip:
+                self._add_device_notification(db, waits)
+            state = 'skipped' if skip or waits or (active and active[1] == 'started') else 'pending'
+            if active and active[1] == 'pending' and not skip and not waits:
                 occurrence = active[0]
                 payload['coalesced'] = json.loads(active[2]).get('coalesced', 0) + 1
                 db.execute('UPDATE schedule_occurrences SET scheduled_at = ?, payload = ?, late = 1 WHERE id = ?',
                            (expected, dump(payload), occurrence))
             else:
                 if state == 'skipped':
-                    payload['reason'] = 'missed while stopped' if skip else 'previous occurrence still running'
+                    payload['reason'] = ('missed while stopped' if skip else 'waits on her device' if waits else
+                                         'previous occurrence still running')
                 occurrence = db.execute('INSERT INTO schedule_occurrences(schedule, app, session, scheduled_at, '
                     'queued_at, payload, late, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                     (schedule, app, payload['session'], expected, now, dump(payload), int(late), state)).lastrowid
@@ -727,10 +735,14 @@ class Store:
         rows = db.execute(f"SELECT {', '.join(self._DEVICE_KEYS)} FROM device_notifications {clause} ORDER BY id", params)
         return [{**dict(zip(self._DEVICE_KEYS, row)), "important": bool(row[7])} for row in rows]
 
+    @staticmethod
+    def _add_device_notification(db, fields: dict) -> int:
+        return db.execute(f"INSERT INTO device_notifications({', '.join(fields)}) VALUES ({','.join('?' * len(fields))})",
+                          tuple(fields.values())).lastrowid
+
     def add_device_notification(self, **fields: Any) -> int:
         with self._db() as db:
-            return db.execute(f"INSERT INTO device_notifications({', '.join(fields)}) VALUES ({','.join('?' * len(fields))})",
-                              tuple(fields.values())).lastrowid
+            return self._add_device_notification(db, fields)
 
     def device_notifications(self) -> List[dict]:
         """What is on the lock screen, the oldest first: ``waiting``, or ``told`` (it reached her)."""

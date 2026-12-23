@@ -114,7 +114,8 @@ class Device:
     def context(self, app: str, by: str = HER, host: str = "", session: str = "") -> AppContext:
         found = self._find(app)
         settings = {} if found is HOME_APP else self.brain.plugins.settings(app)
-        return AppContext(self, found, self.records(app), settings, by, host, session)
+        # the user's window and an app's own work belong to no conversation: they are in the app she lives in
+        return AppContext(self, found, self.records(app), settings, by, host or next(iter(self._hosts()), ""), session)
 
     def overview(self) -> str:
         """Every app with its actions, from what the apps declare: what she reads with her tools. A line an app."""
@@ -153,6 +154,12 @@ class Device:
                 logger.exception("Whether %s of %s asks failed: it asks", action, app)
                 ask = True
         return "ask" if ask else "auto"
+
+    def leaves(self, app: str, action: str) -> str:
+        """What a call did that a return to a message does not take back, as app.action; "" for nothing."""
+        does = (HOME_APP if app == HOME else self.apps().get(app))
+        does = does.action(action) if does else None
+        return "" if does is None or does.undone else f"{app}.{action}"
 
     def open(self, app: str = "", place: str = "", by: str = HER, host: str = "", session: str = "") -> Screen:
         ctx = self.context(app or HOME, by, host, session)
@@ -221,11 +228,16 @@ class Device:
         self.important(app, kind)  # there is such a kind
         self.records(HOME).put(f"{app}.{kind}", {"on": bool(on)}, "important")
 
+    def _news(self, host: str, type: str, session: Optional[str], data: dict) -> None:
+        """Live news for an app, not kept: what holds is what it reads then. Its id is the last kept one's, so an app
+        that listens again goes on from there."""
+        self.brain.bus.publish(("app", host), {"id": self.store.last_notification(host), "at": time.time(), "app": host,
+                                               "session": session, "type": type, "data": data, "live": True})
+
     def changed(self, app: str) -> None:
         """An app's screens may show something else now (``home``: what waits): a window that shows it reads it again."""
         for host in self._hosts():
-            self.brain.bus.publish(("app", host), {"type": "lactea.changed", "app": host, "session": None, "at": time.time(),
-                                                   "data": {"app": app}})
+            self._news(host, "lactea.changed", None, {"app": app})
 
     def notify(self, app: str, kind: str, title: str, text: str = "", place: str = "", thread: str = "") -> int:
         """An app has something for her. ValueError: what is wrong with how the app says it."""
@@ -243,6 +255,17 @@ class Device:
         self.changed(HOME)
         self.reach()
         return id
+
+    def waits_for(self, schedule: dict) -> Optional[dict]:
+        """A schedule's time has come: None when it runs her now, else the notification that waits instead (the
+        toggle of the kind it was made with is off)."""
+        made = schedule["payload"].get("device") or {}
+        app = self.apps().get(made.get("app"))
+        if app is None or app.kind(made.get("kind")) is None or self.important(app.name, made["kind"]):
+            return None
+        now, payload = time.time(), schedule["payload"]
+        return {"app": app.name, "kind": made["kind"], "title": payload["title"], "text": payload["text"],
+                "place": made.get("place", "").replace("{id}", str(schedule["id"])), "session": payload["session"], "important": 0, "at": now, "due": now}
 
     def notifications(self) -> List[dict]:
         return self.store.device_notifications()
@@ -270,8 +293,7 @@ class Device:
             return
         host = next((host for host in self._hosts() if self.brain.bus.listening(("app", host))), None)
         for session in sessions if host else []:  # with none there, one that comes asks (pending)
-            self.brain.bus.publish(("app", host), {"type": "lactea.ready", "app": host, "session": session, "at": time.time(),
-                                                   "data": {"session": session}})
+            self._news(host, "lactea.ready", session, {"session": session})
 
     def pending(self, host: str) -> List[str]:
         """The sessions where ``host`` should start a turn now."""

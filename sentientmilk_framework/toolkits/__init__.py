@@ -56,6 +56,9 @@ class Tool:
     seen: Optional[Callable] = None
     # (brain, arguments) -> the policy of this call, for a tool whose calls differ (an app's action); else ``policy``
     policy_for: Optional[Callable] = None
+    # (brain, arguments) -> what this call did that a return to a message does not take back, by name ("" for nothing),
+    # for a tool whose calls differ; else its own name, or nothing (rewind.UNDONE)
+    leaves: Optional[Callable] = None
 
     def guide_for(self, profile: dict) -> str:
         return (self.guide(profile) if callable(self.guide) else self.guide) or ""
@@ -177,9 +180,10 @@ def _schema(annotation: Any) -> dict:
 
 def tool(readonly: bool = False, policy: Optional[str] = None, rule_arg: Optional[str] = None,
          args: Optional[Dict[str, Any]] = None, only_in: Optional[tuple] = None, name: Optional[str] = None,
-         guide: Any = "", seen: Optional[Callable] = None, policy_for: Optional[Callable] = None):
+         guide: Any = "", seen: Optional[Callable] = None, policy_for: Optional[Callable] = None,
+         leaves: Optional[Callable] = None):
     """Make a Tool from ``func(ctx, ...)``. ``args`` maps an argument to its description, or to a full
-    JSON schema dict for arguments plain type hints cannot describe. ``guide``, ``seen``, ``policy_for``: see Tool."""
+    JSON schema dict for arguments plain type hints cannot describe. ``guide``, ``seen``, ``policy_for``, ``leaves``: see Tool."""
     def wrap(func: Callable) -> Tool:
         hints = get_type_hints(func)
         properties, required = {}, []
@@ -195,7 +199,7 @@ def tool(readonly: bool = False, policy: Optional[str] = None, rule_arg: Optiona
         parameters = {"type": "object", "properties": properties, **({"required": required} if required else {})}
         return Tool(name=name or func.__name__, description=inspect.getdoc(func) or "", parameters=parameters,
                     func=func, readonly=readonly, policy=policy or ("auto" if readonly else "ask"),
-                    rule_arg=rule_arg, only_in=only_in, guide=guide, seen=seen, policy_for=policy_for)
+                    rule_arg=rule_arg, only_in=only_in, guide=guide, seen=seen, policy_for=policy_for, leaves=leaves)
     return wrap
 
 
@@ -227,7 +231,6 @@ def builtin() -> Dict[str, Toolkit]:
         lactea,
         memory,
         plugins,
-        schedule,
         sessions,
         shell,
         skills,
@@ -236,6 +239,6 @@ def builtin() -> Dict[str, Toolkit]:
     )
 
     return {kit.TOOLKIT.name: kit.TOOLKIT
-            for kit in (files, shell, web, browser, todo, memory, agents, schedule, lactea, plugins, sessions,
+            for kit in (files, shell, web, browser, todo, memory, agents, lactea, plugins, sessions,
                         skills, history, continuation)}
 

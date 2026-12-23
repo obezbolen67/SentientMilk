@@ -13,7 +13,11 @@ time with PATCH `when` runs it again.
 
 ## Creating and managing a schedule
 
-The model's schedule guide asks for one-off versus recurring, days, an exact time, timezone and complete
+She makes and changes them in the Calendar of her device (docs/lactea.md); the user does in its window. An entry whose kind,
+"Entries due", is not Important does not run at its time: it waits on the device's home screen. Those made over the API
+below always run.
+
+The Calendar's guide asks for one-off versus recurring, days, an exact time, timezone and complete
 instructions. "Every morning" establishes daily recurrence but still needs a clock time. A clock time
 alone does not imply daily recurrence. Tool context supplies the owning app; the model cannot choose
 another app. The current local IANA timezone is included in the model's input context.

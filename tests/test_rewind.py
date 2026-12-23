@@ -117,7 +117,7 @@ def test_only_a_message_the_user_sent_is_a_place_to_return_to(brain):
 
 
 def test_work_she_started_since_stops_quietly_and_her_new_agents_and_schedules_go(brain):
-    brain.client.update_app("cli", rules={"allow": ["files_write", "shell_run", "schedule_create"]})
+    brain.client.update_app("cli", rules={"allow": ["files_write", "shell_run", "lactea_do"]})
     (brain.work / "keep.txt").write_text("mine", encoding="utf-8")
 
     def route(payload):
@@ -128,7 +128,8 @@ def test_work_she_started_since_stops_quietly_and_her_new_agents_and_schedules_g
         if has_results:
             return "Started."
         return calls(("agent_start", {"name": "helper", "task": "write agent.txt"}, "s1"),
-                     ("schedule_create", {"when": "every 1d", "text": "check the notes"}, "s2"),
+                     ("lactea_do", {"app": "calendar", "action": "add", "values": {
+                         "when": "every 1d", "title": "notes", "note": "check the notes"}}, "s2"),
                      ("shell_run", {"command": WAIT, "background": True}, "s3"))
 
     brain.provider.replies += [route] * 4

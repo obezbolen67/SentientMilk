@@ -17,7 +17,7 @@ FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 SIGNALS = {"expression": {"description": "how you look", "options": {"arms_down": ["neutral", "smile"],
                                                                      "one_arm": ["neutral"]}}}
 MILK = {"name": "Milk", "environment": "A desktop character.", "persona": "You are Milk.", "signals": SIGNALS,
-        "toolkits": ["memory", "todo", "web", "tasks", "schedule"], "callbacks": True}  # as MilkChan
+        "toolkits": ["memory", "todo", "web", "tasks", "lactea"], "callbacks": True}  # as MilkChan
 def wait_for(check, timeout=10.0, step=0.02):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -50,7 +50,7 @@ def brain(tmp_path, monkeypatch):
     client.update_config(api_key="sk-test-secret", base_url=PROVIDER_URL)
     client.declare_app("milk", **MILK)
     client.declare_app("cli", name="CLI", environment="A terminal.",
-                       toolkits=["files", "shell", "web", "todo", "memory", "agents", "tasks", "schedule"])
+                       toolkits=["files", "shell", "web", "todo", "memory", "agents", "tasks", "lactea"])
     client.update_session("cli", "main", cwd=str(work), roots=[str(work)])
     yield SimpleNamespace(client=client, server=server, provider=provider, home=home, work=work,
                           brain=server.brain, store=server.brain.store)

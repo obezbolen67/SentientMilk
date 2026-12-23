@@ -488,7 +488,7 @@ def test_the_user_does_over_http_what_she_does_with_tools(brain, device):
     add_app(brain)
     assert "on the shelf" in brain.client.lactea_do("shelf", "add", {"title": "Dune"})["said"]
     screen, _ = shown(brain, "shelf")
-    assert screen["title"] == "Shelf" and screen["blocks"][0]["items"][0]["title"] == "Dune" and screen["asks"] == ["burn"]
+    assert screen["title"] == "Shelf" and screen["blocks"][0]["items"][0]["title"] == "Dune"
     device.notify("shelf", "due", "Dune", "Back today.")
     home = brain.client.lactea()
     assert [(g["app"], g["title"], [n["title"] for n in g["notifications"]]) for g in home["waiting"]] == \
@@ -564,3 +564,93 @@ def test_every_guide_belongs_to_a_tool():
     profile = {"super": "Claude", "guides": {name: f"<{name}>" for name in guides.names()}}
     said = "\n".join(tool.guide_for(profile) for kit in builtin().values() for tool in kit.tools)
     assert all(said.count(f"<{name}>") == 1 for name in guides.names())
+
+
+# ============== Calendar ==============
+
+def calendar_do(action, **values):
+    return tool_call("lactea_do", {"app": "calendar", "action": action, "values": values})
+
+
+def test_remind_me_is_one_call_and_the_guide_is_there(brain, device):
+    brain.client.update_app("milk", rules={"allow": ["lactea_do(calendar.add)"]})
+    said = results(brain, calendar_do("add", when="in 2h", title="Plants", note="Tell the user it is time to water the plants."))[0]
+    system = brain.provider.sent[-1]["messages"][0]["content"]
+    assert "calendar (work for later" in system and '"Every morning" means daily but gives no time' in system
+    [entry] = brain.client.schedules("milk")
+    assert f"Entry {entry['id']}" in said and "next " in said and entry["created_by"] == "model" and entry["session"] == "main"
+    with pytest.raises(ToolError, match="past"):
+        device.do("calendar", "add", {"when": "2020-01-01T10:00", "title": "x"})
+
+
+def due_now(brain, id):
+    brain.store.update_schedule(id, next_at=time.time() - 1)
+    brain.brain.scheduler.tick()
+
+
+def test_an_entry_says_whose_it_is(brain, device):
+    brain.brain.scheduler.stop()
+    for title, mine in (("promise", False), ("wish", True)):
+        device.do("calendar", "add", {"when": "every 1d", "title": title, "mine": mine}, host="milk", session="main")
+    text = shown(brain, "calendar")[1]
+    assert "promise" in text and "yours" in text and "hers" in text
+    asked = {}
+    for entry in brain.client.schedules("milk"):
+        due_now(brain, entry["id"])
+        [item] = brain.client.scheduled_occurrences("milk")
+        brain.provider.replies += ["done"]
+        brain.client.turn("milk", item["session"], occurrence=item["id"])
+        asked[entry["payload"]["title"]] = seen_by_her(brain)
+    assert "Complete them and report" in asked["promise"] and "Nobody asked you for it" in asked["wish"]
+    assert "Complete them" not in asked["wish"]
+
+
+def test_a_due_entry_waits_when_not_important(brain, device):
+    brain.brain.scheduler.stop()
+    device.do("calendar", "add", {"when": "every 1d", "title": "Tidy", "note": "Tidy the desk."}, host="milk")
+    [entry] = brain.client.schedules("milk")
+    device.set_important("calendar", "due", False)
+    due_now(brain, entry["id"])
+    brain.brain.scheduler.tick()
+    assert not brain.client.scheduled_occurrences("milk") and not brain.client.device_pending("milk")
+    [waits] = device.notifications()
+    assert (waits["title"], waits["text"], waits["place"]) == ("Tidy", "Tidy the desk.", f"entry/{entry['id']}")
+    assert brain.store.schedule(entry["id"])["next_at"] > time.time()  # and it comes again
+    device.set_important("calendar", "due", True)
+    due_now(brain, entry["id"])
+    assert len(brain.client.scheduled_occurrences("milk")) == 1
+
+
+def test_the_calendar_shows_days_and_months(brain, device):
+    from datetime import datetime, timedelta
+
+    brain.brain.scheduler.stop()
+    later = (datetime.now() + timedelta(days=40)).replace(hour=15, minute=0, second=0, microsecond=0)
+    for when, title in ((later.isoformat(), "Dentist"), ("0 9 * * *", "News"), ("every 1m", "Pulse")):
+        brain.client.lactea_do("calendar", "add", {"when": when, "title": title})
+    started = time.time()
+    month = brain.client.lactea_open("calendar", f"month/{later:%Y-%m}")["blocks"][0]
+    assert time.time() - started < 2  # one that comes every minute is no burden
+    assert set(month["days"][str(later.day)]) == {"Dentist", "News", "Pulse"} and "Dentist" not in month["days"].get(str(later.day + 1), [])
+    text = shown(brain, "calendar", f"day/{later:%Y-%m-%d}")[1]
+    assert "Dentist - 15:00" in text and "News - 09:00" in text
+    entry = next(e for e in brain.client.schedules("milk") if e["payload"]["title"] == "Dentist")
+    screen = shown(brain, "calendar", f"entry/{entry['id']}")[1]
+    assert "Dentist" in screen
+    brain.client.lactea_do("calendar", "change", {"entry": entry["id"], "title": "Doctor", "when": entry["spec"]})
+    brain.client.lactea_do("calendar", "change", {"entry": entry["id"], "on": False})
+    assert "Doctor - paused" in shown(brain, "calendar")[1]
+    brain.client.lactea_do("calendar", "delete", {"entry": entry["id"]})
+    for wrong in ("month/13", "day/soon", f"entry/{entry['id']}", "nowhere"):
+        with pytest.raises(BrainError):
+            brain.client.lactea_open("calendar", wrong)
+
+
+def test_going_back_names_what_stays(brain, device):
+    brain.client.update_app("milk", rules={"allow": ["lactea_do(*)"]})
+    results(brain, calendar_do("add", when="every 1d", title="News"),
+            tool_call("lactea_do", {"app": "notes", "action": "new", "values": {"title": "Tea"}}),
+            tool_call("lactea_do", {"app": "notes", "action": "search", "values": {"words": "tea"}}))
+    message = brain.client.history("milk", "main")[0]["id"]
+    preview = brain.client.rewind_preview("milk", "main", message)
+    assert preview["kept"] == [{"name": "notes.new", "count": 1}] and len(preview["schedules"]) == 1

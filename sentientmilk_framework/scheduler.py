@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from tzlocal import get_localzone
 
 from .exceptions import BrainError
+from .lactea import HOME
 
 logger = logging.getLogger(__name__)
 
@@ -152,8 +153,11 @@ class Scheduler:
         self._thread = None
 
     def create(self, app: str, session: str, when: str, text: str, *, created_by: str = "app",
-               catch_up: str = "once", timezone: Optional[str] = None, title: str = '') -> dict:
-        """A schedule, once or repeating, with a conversation of its own that every run of it uses."""
+               catch_up: str = "once", timezone: Optional[str] = None, title: str = '',
+               more: Optional[dict] = None) -> dict:
+        """A schedule, once or repeating, with a conversation of its own that every run of it uses. ``more`` for
+        its payload: ``mine`` (hers, nobody asked her for it), ``device`` ({app, kind, place}: the app on her device that
+        made it, its kind of notification, whose toggle says whether it runs her or waits, and the screen it leads to)."""
         if catch_up not in ("once", "skip"):
             raise ValueError("catch_up must be once or skip")
         if not isinstance(text, str) or not text.strip():
@@ -167,7 +171,7 @@ class Scheduler:
         upcoming = next_fire(kind, spec, now, now, timezone)
         if upcoming is None:
             raise ValueError('The rule has no future occurrence')
-        payload = {'text': text.strip(), 'timezone': calendar_zone(timezone).key,
+        payload = {**(more or {}), 'text': text.strip(), 'timezone': calendar_zone(timezone).key,
                    'title': (title.strip() or text.strip().splitlines()[0])[:80]}
         schedule_id = self.store.add_schedule(app=app, session=session, kind=kind, spec=spec,
                                               payload=payload, next_at=upcoming,
@@ -269,9 +273,12 @@ class Scheduler:
             try:
                 following = next_fire(schedule['kind'], schedule['spec'], now, schedule['created'],
                                       schedule['timezone'])
+                waits = self.brain.device.waits_for(schedule)
                 notification = self.store.queue_schedule(schedule['id'], schedule['next_at'], now, following,
                                                           late=startup or now - schedule['next_at'] > 60,
-                                                          skip=startup and schedule['catch_up'] == 'skip')
+                                                          skip=startup and schedule['catch_up'] == 'skip', waits=waits)
+                if waits:
+                    self.brain.device.changed(HOME)
                 if notification:
                     self.brain.bus.publish(('app', schedule['app']), notification)
             except Exception:

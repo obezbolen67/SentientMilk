@@ -65,6 +65,10 @@ def _short(event: dict) -> dict:
     return shown
 
 
+def _screen(screen: Screen) -> dict:
+    return {"title": screen.title, "blocks": screen.blocks}
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: "BrainServer"
     protocol_version = "HTTP/1.1"  # chunked responses deliver each event as it happens
@@ -466,7 +470,7 @@ class _Handler(BaseHTTPRequestHandler):
                 brain.bus.unsubscribe(("app", app), listener)
                 return
             sent = notification["id"]
-        self._follow(("app", app), listener, skip=lambda n: n.get("id", sent + 1) <= sent)  # live news has none
+        self._follow(("app", app), listener, skip=lambda n: not n.get("live") and n["id"] <= sent)
 
     def _task_route(self, method: str, rest: list, body: dict, query: dict) -> bool:
         brain = self.server.brain
@@ -511,25 +515,19 @@ class _Handler(BaseHTTPRequestHandler):
                     {"name": name, "title": app.title, "icon": app.icon, "about": app.about, "waiting": counts.count(name)}
                     for name, app in device.apps().items()]})
             elif method == "GET":
-                self._send(200, self._screen(query["app"], device.open(query["app"], query.get("place", ""), by=USER)))
+                self._send(200, _screen(device.open(query["app"], query.get("place", ""), by=USER)))
             elif method == "POST":
                 unknown = set(body) - {"app", "action", "values"}
                 if unknown:
                     raise ValueError(f"Unknown fields: {sorted(unknown)}")
-                app = str(body.get("app", ""))
-                said = device.do(app, str(body.get("action", "")), body.get("values"), by=USER)
-                self._send(200, self._screen(app, said) if isinstance(said, Screen) else
+                said = device.do(str(body.get("app", "")), str(body.get("action", "")), body.get("values"), by=USER)
+                self._send(200, _screen(said) if isinstance(said, Screen) else
                            {"said": said.text, "images": said.images} if isinstance(said, ToolResult) else {"said": said})
             else:
                 return False
         except ToolError as exc:
             self._fail(400, "lactea", str(exc))
         return True
-
-    def _screen(self, app: str, screen: Screen) -> dict:
-        """``asks``: the actions the user is asked about before they are done."""
-        actions = self.server.brain.device._find(app).actions
-        return {"app": app, "title": screen.title, "blocks": screen.blocks, "asks": [a.name for a in actions if a.ask]}
 
     def _agent_route(self, method: str, rest: list, query: dict) -> bool:
         agents = self.server.brain.agents

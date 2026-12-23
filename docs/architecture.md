@@ -407,7 +407,7 @@ Like Claude Code's rewind, an app can take a chat back to just before a message 
 | `memory` | `memory_save(key, value)`, `memory_forget(key)`: this chat's memory, in turns | Every app has it (section 10). |
 | `agents` | `agent_start(name, task)`, `agent_message(agent, message)`, `agents_wait(agents, timeout)`, `agents_status(agent)`, `agent_stop(agent)`; for agents, `ask_lead(question)` | Section 5.5. |
 | (workers) | `task_progress(note)` | Every task and agent has it, whatever its toolkits: notes that outlive its context and show how far it got. |
-| `schedule` | `schedule_create(when, text, timezone, title)`, `schedule_list()`, `schedule_update(id, ...)`, `schedule_delete(id)` | Section 9.6. |
+| `lactea` | `lactea_open(app, place)`, `lactea_do(app, action, values)` | Her device and its apps: docs/lactea.md. Its Calendar makes the schedules of section 9.6. |
 | `mcp:<server>` | the server's tools | Section 8. |
 | `plugins` | `plugin_list`, `plugin_install(folder)`, `plugin_reload(name)` | Section 6.5: a model makes its own tools; installing always asks. |
 | `skills` | `skill_use(name, arguments)`, `skill_list()`, `skill_delete(name)` | Section 6.6. |
@@ -423,7 +423,7 @@ rooted in the folder it was started in.
 
 - Each tool has a policy: `auto`, `ask` or `off`. It can be set by the brain default, the
   app and the session; the strictest one wins.
-- Defaults: read-only tools are `auto`. Writes, shell and `schedule_create` are `ask`.
+- Defaults: read-only tools are `auto`. Writes and shell are `ask`; an app's action on her device says so itself.
 - **Rules** narrow `ask` into `auto` for safe cases, in Claude Code's order: deny, then
   ask, then allow, first match wins. For example `shell_run(git status*)`,
   `files_edit(<root>/**)`. As Claude Code's docs say, command-prefix rules "are not a
@@ -1144,7 +1144,7 @@ task's size, and the app can force either.
 - **Missed fires** while the brain was down: `catch_up: "once"` (default) fires once on
   start, marked late. `"skip"` jumps to the next time.
 - **Review**: schedules the model creates need approval (an app may allow them), and they
-  show in `schedule_list` and the API so the user can review and delete them. They don't
+  show in her device's Calendar and the API so the user can review and delete them. They don't
   expire, unlike Claude Code's session cron, because this brain is the user's own
   long-lived service.
 

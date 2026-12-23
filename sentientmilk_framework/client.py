@@ -368,8 +368,7 @@ class BrainClient:
         return self._call("GET", "/lactea")
 
     def lactea_open(self, app: str, place: str = "") -> dict:
-        """An app's screen as the user sees it: ``title``, ``blocks`` (lactea/blocks.py), ``asks`` (the actions to ask
-        the user about first)."""
+        """An app's screen as the user sees it: ``title`` and ``blocks`` (lactea/blocks.py)."""
         return self._call("GET", "/lactea", params={"app": app, "place": place})
 
     def lactea_do(self, app: str, action: str, values: Optional[dict] = None) -> dict:

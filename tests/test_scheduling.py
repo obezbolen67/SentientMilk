@@ -325,7 +325,8 @@ def test_failed_scheduled_turn_is_visible_in_its_session_and_occurrence_history(
 
 def test_returning_before_schedule_creation_undoes_its_triggered_work(brain):
     brain.brain.scheduler.stop()
-    brain.provider.replies += [tool_call('schedule_create', {'when': 'every 1h', 'text': 'Write scheduled.txt'}),
+    brain.provider.replies += [tool_call('lactea_do', {'app': 'calendar', 'action': 'add', 'values': {
+        'when': 'every 1h', 'title': 'file', 'note': 'Write scheduled.txt'}}),
                                'Scheduled.']
     brain.client.turn('cli', 'main', 'Schedule the file.', on_approval=lambda event: 'allow')
     target = brain.client.history('cli', 'main')[0]['id']

@@ -46,6 +46,8 @@ class Action:
     # the user is asked before she does it (rules may say otherwise: lactea_do(app.action)): true, or a function
     # (ctx, values) -> bool for what depends on what it does it to
     ask: Any = False
+    # a return to a message (rewind.py) takes it back, or it changes nothing: otherwise the user is told that it stays
+    undone: bool = False
     users: bool = False  # only the user does it, in the window: she is not offered it, and is refused it
 
     def fields(self) -> Dict[str, dict]:
