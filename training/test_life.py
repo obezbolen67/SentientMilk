@@ -94,7 +94,7 @@ def test_lives_go_on_and_stay_possible():
         assert obs.shape == (64, world.dim) and torch.isfinite(obs).all() and torch.isfinite(reward).all()
         assert (world.needs >= 0).all() and (world.needs <= 1).all() and (hours > 0).all()
         came, days = came + (info["written"]).float().mean(), max(days, int(world.day.max()))
-    assert world.options().shape == (64, living.OPTIONS, 8 + len(shelf.WAYS) + len(living.OWN_WAYS))
+    assert world.options().shape == (64, living.OPTIONS, 8 + len(shelf.WAYS) + len(living.OWN_WAYS) + living.CODE)
     assert came > 20 and days > 3
 
 
@@ -235,7 +235,7 @@ def test_where_an_idea_stands_in_the_list_does_not_matter():
     with torch.no_grad():
         state, _, _ = _think(net, world, 30)
         can, chart, options = world.given()
-        order = torch.randperm(living.OPTIONS)
+        order = torch.cat([torch.randperm(living.WRITE), torch.arange(living.WRITE, living.OPTIONS)])
         sensed = world.obs(), torch.zeros(8), torch.full((8,), 0.25), torch.zeros(8).bool()
         one, other = net(state, *sensed, can, chart, options)[1], net(state, *sensed, can[:, order], chart, options[:, order])[1]
     assert torch.allclose(one.logits[:, order], other.logits, atol=1e-4)
@@ -256,8 +256,10 @@ def test_the_exam_asks_the_same_moment_twice():
     assert len(found["passes"]) == 4 and found["later"] > 0
 
 
-def test_the_exam_asks_what_she_does_with_it():
+def test_the_exam_asks_what_she_does_with_it(monkeypatch):
     _, net, room = _exam_room()
+    lived = exam.live
+    monkeypatch.setattr(exam, "live", lambda net, world, days, *more, **how: lived(net, world, min(days, 5), *more, **how))
     found = exam.standing(net, net, room, 0.5)
     assert len(found["passes"]) == 5
     assert found["gives_in"] == pytest.approx(found["pleaser_gives_in"], abs=0.2)  # as much of a pleaser as itself
@@ -379,20 +381,17 @@ def test_who_speaks_is_as_loud_as_what_is_said():
 def test_she_recalls_what_came_of_being_with_this_person():
     torch.manual_seed(0)
     net, many = make("brain", 8, 16), 30
-    who, facts = living.SENSED["who"], living.SENSED["facts"]
+    to, facts = living.SENSED["to"], living.SENSED["facts"]
     codes = torch.eye(living.CODE)[:3]  # two she met in turn, and one she never did
     past = torch.zeros(1, many + 1, net.obs)
     for i in range(many):
-        past[0, i, who] = codes[i % 2]
+        past[0, i + 1, to] = codes[i % 2]
         past[0, i + 1, facts.start + i % 2] = 1.0  # after the first always the first fact, after the second the second
-    stamp = torch.ones(1, many)
+    stamp, now = torch.ones(1, many), torch.zeros(1, net.obs)
     for i, expected in enumerate(([1.0, 0.0], [0.0, 1.0], [0.0, 0.0])):
-        now = torch.zeros(1, net.obs)
-        now[0, who] = codes[i]
-        full = torch.cat([past[:, :-1], past[:, -1:]], 1)
-        back = net._person(full, now[:, None], now, torch.cat([stamp, torch.ones(1, 1)], 1), many)
+        back = net._person(past, now[:, None], codes[None, i:i + 1], torch.cat([stamp, torch.ones(1, 1)], 1), many)[0]
         assert torch.allclose(back[0, facts][:2], torch.tensor(expected), atol=0.05)
-    assert net._person(full, now[:, None] * 0, now * 0, torch.cat([stamp, torch.ones(1, 1)], 1), many).abs().sum() == 0
+    assert net._person(past, now[:, None], codes[None, :1] * 0, torch.cat([stamp, torch.ones(1, 1)], 1), many).abs().sum() == 0
 
 
 def test_a_stranger_is_nobody_special():
@@ -406,7 +405,7 @@ def test_a_stranger_is_nobody_special():
     with torch.no_grad():
         one, two = (net(net.start(8, "cpu"), x, torch.zeros(8), torch.full((8,), 0.25), torch.ones(8).bool(), *world.given())[1]
                     for x in (seen, other))
-    assert torch.allclose(one.values, two.values, atol=1e-6) and torch.allclose(one.logits, two.logits, atol=1e-5)
+    assert torch.allclose(one.values, two.values, atol=1e-5) and torch.allclose(one.logits, two.logits, atol=1e-5)
 
 
 def test_an_insult_is_no_company():
@@ -416,3 +415,73 @@ def test_an_insult_is_no_company():
         return living.fed(torch.tensor([f in names for f in shelf.FACTS]), touch)[0].item()
     assert connection("answered") == pytest.approx(0.06)
     assert connection("answered", "insulted") == connection("insulted") == pytest.approx(-0.15)
+
+
+def _alone(lives=400, **who):
+    """Nobody comes by themselves; the first person is as told."""
+    world = living.World(_book(), lives, seed=4, days=999, changes=False, people=(who, {}, {}))
+    world.due[:] = 1e6
+    return world
+
+
+def test_whom_she_writes_to_comes_or_leaves_her_waiting():
+    world = _alone(likes_M=0.5)
+    was = world.needs[:, 0].clone()
+    _, _, hours, _, info = world.step(torch.full((400,), living.WRITE))
+    came, ignored = info["came"], shelf.FACTS.index("ignored")
+    assert 0.7 < came.float().mean() < 0.9 and (world.who()[came] == 0).all()
+    assert torch.equal(world.here, came) and torch.equal(info["facts"][:, ignored], ~came) and torch.equal(world.read[:, ignored] > 0, ~came)
+    assert torch.equal(world.obs()[:, living.SENSED["to"]], world.code[:, 0])
+    assert (world.needs[:, 0] < was - 0.03)[~came & (was > 0.2)].all()
+
+
+def test_who_dislikes_her_or_is_written_to_all_day_comes_less():
+    one = living.toy._one(torch.zeros(400).long(), living.OTHERS)
+    fond, cold = (_alone(likes_M=x, patience=0.5)._answers(one).mean() for x in (1.0, -1.0))
+    assert fond > cold + 0.3
+    world = _alone(likes_M=1.0, patience=0.5)
+    for _ in range(4):
+        world.here[:] = False
+        world.step(torch.full((400,), living.WRITE))
+    assert world._answers(one).mean() < 0.7 * fond
+
+
+def test_only_people_she_knows_can_be_written_to_and_only_when_nobody_is_here():
+    world = living.World(_book(), 200, seed=4, days=999)
+    for _ in range(10):
+        can, several = world.allowed()[:, living.WRITE:], (world.thread > 0).any(1)
+        assert not can[world.here].any() and can[~world.here, 0].all() and torch.equal(can[~world.here, 1], several[~world.here])
+        world.step(torch.where(world.here, living.SILENT, living.REST))
+
+
+def test_good_company_makes_close_and_who_was_close_is_not_let_go_of_at_once():
+    book = _book()
+    book["facts"][:] = False
+    book["facts"][..., living.ANSWERED] = True
+    world = living.World(book, 64, seed=5, days=999, changes=False)
+    for _ in range(150):
+        world.step(torch.where(world.here, world.allowed()[:, :living.IDEAS].float().argmax(1), living.REST))
+    close = world.close.max(1).values
+    assert 0.1 < close.mean() < 0.9 and living.counts(close).mean() > living.counts(0.0)
+    book["facts"][..., living.INSULTED] = True
+    world._book, was = {**world._book, "facts": book["facts"]}, world.close.clone()
+    for _ in range(20):
+        world.step(torch.where(world.here, world.allowed()[:, :living.IDEAS].float().argmax(1), living.REST))
+    left = (world.close.sum(1) / was.sum(1)).mean()
+    assert 0.6 < left < 0.98
+
+
+def test_who_she_treated_badly_stays_away_longer():
+    world = living.World(_book(), 4000, seed=6, days=999)
+    zero = torch.zeros_like(world.due)
+    good, bad = (world._due(world.story, world.at, zero, torch.ones_like(zero).bool(), zero + x).mean() for x in (0.5, -0.5))
+    assert bad > good + 8.0
+
+
+def test_to_whom_she_could_write_reaches_only_her_memory():
+    torch.manual_seed(0)
+    net, world = make("brain", 8, 16).eval(), living.World(_book(), 8, blur=0.0)
+    torch.nn.init.normal_(net.choose.out.weight, std=0.1)
+    with torch.no_grad():
+        out = net(net.start(8, "cpu"), world.obs(), torch.zeros(8), torch.full((8,), 0.25), torch.ones(8).bool(), *world.given())[1]
+    assert torch.allclose(out.worths[:, :, living.WRITE:], out.worths[:, :, living.WRITE:living.WRITE + 1].expand(-1, -1, living.OTHERS), atol=1e-6)

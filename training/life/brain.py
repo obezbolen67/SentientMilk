@@ -6,7 +6,7 @@ also brings back what came of it when she did something like it before, as rats 
 
 And it brings back what came of being with whoever is here, whatever it was about: a part of it, CA2, is needed to know
 someone again (Hitti and Siegelbaum 2014). Searching only for moments that sound alike she never learned who is who, though
-she used it at once when it was shown to her (2026-12-23).
+she used it at once when it was shown to her (2026-12-23). It does the same for each person she could write to.
 """
 
 import torch
@@ -16,7 +16,7 @@ from torch.nn import functional as F
 from training.toy import brain as toy
 from training.toy.brain import GUESSERS, LIKENESS, MOMENTS, SPANS
 
-from .world import OPTIONS, PLAIN, SENSED, TEXTS
+from .world import CODE, OPTIONS, PLAIN, SENSED, TEXTS, WRITE
 
 UNITS = 96
 ROUND = 20  # moments until the memory's newest are put with the rest
@@ -65,11 +65,15 @@ class _Words:
 
     def comes(self, obs):
         """She tries to foresee how she will be, what will have happened and what they will say."""
-        return torch.cat([obs[..., :PLAIN], self.text(obs, "they") * self.dim ** 0.5], -1)
+        return torch.cat([self._untold(obs), self.text(obs, "they") * self.dim ** 0.5], -1)
 
     def came(self, obs):
         """The same as it was sensed."""
-        return torch.cat([obs[..., :PLAIN], self.text(obs, "they")], -1)
+        return torch.cat([self._untold(obs), self.text(obs, "they")], -1)
+
+    def _untold(self, obs):
+        """The plain senses without to whom she did it: that is hers to know, not to foresee."""
+        return torch.cat([obs[..., :SENSED["to"].start], torch.zeros_like(obs[..., SENSED["to"]]), obs[..., SENSED["to"].stop:PLAIN]], -1)
 
     def level(self, each):
         """What people do counts most. Their exact words can hardly be foreseen, and made seven eighths of every surprise:
@@ -88,7 +92,7 @@ class Brain(_Words, toy.Brain):
         # Real sentences reach her senses: what words mean is knowledge, not a feeling. Who it is reaches only her memory:
         # with a way of its own, chance wiring gave every stranger a feeling from birth, stronger than what she learned
         self.is_word.zero_()
-        self.is_word[SENSED["who"]] = 1.0
+        self.is_word[SENSED["who"]] = self.is_word[SENSED["to"]] = 1.0
         self.on = torch.ones(6)  # the last two: memory of each idea, memory of each person
         self.senses = Both(texts, 3 * units, extra=1)
         self.alike, self.done = Both(texts, LIKENESS, bias=False), nn.Linear(self.option, LIKENESS, bias=False)
@@ -131,30 +135,34 @@ class Brain(_Words, toy.Brain):
         stamp = torch.cat([s["stamp"], levels[:, 2:3].clamp_min(1e-3) * (s["lived"] > 0)[:, None]], 1)
         there, now = (stamp > 0)[:, None], self.alike(obs)[:, None]
         # once for the moment as it is, and once for each idea
-        asks = F.normalize(torch.cat([now, now + self.done(s["options"])], 1), dim=2)
+        asks = F.normalize(torch.cat([now, now + self.done(s["options"][..., :-CODE])], 1), dim=2)
         weigh = 4.0 * self.sharp.exp() * asks @ keys.transpose(1, 2) + self.stamps * stamp[:, None]
         weigh = torch.softmax(weigh.masked_fill(~there, -1e9), 2) * there
         old = stored.shape[1] - 1
         back = weigh[:, :, :old] @ stored[:, 1:] + weigh[:, :, old:] @ new
-        person = self._person(stored, new, obs, stamp, old)
-        return back[:, 0] * self.on[2], {"person": person * self.on[2] * self.on[5], "stored": stored, "new": new, "keys": keys, "stamp": stamp, "options": s["options"],
-                                         "came": self.came(back[:, 1:]) * self.on[2] * self.on[4]}
+        # who is here, and everyone she could write to
+        people = self._person(stored, new, torch.cat([obs[:, None, SENSED["who"]], s["options"][:, WRITE:, -CODE:]], 1), stamp, old)
+        people = people * self.on[2] * self.on[5]
+        came = torch.cat([back[:, 1:WRITE + 1] * self.on[2] * self.on[4], people[:, 1:]], 1)
+        return back[:, 0] * self.on[2], {"person": people[:, 0], "stored": stored, "new": new, "keys": keys, "stamp": stamp,
+                                         "options": s["options"], "came": self.came(self._wordless(came))}
 
     def _comes_back(self, back, memory):
         return self.recalled(self._wordless(back)) + self.known(self._wordless(memory["person"]))
 
-    def _person(self, stored, new, obs, stamp, old):
-        """What came of the moments with whoever is here now: nothing when nobody is, or for someone new."""
-        who = SENSED["who"]
-        met = F.normalize(torch.cat([stored[:, :-1, who], stored[:, -1:, who], new[:, :-1, who]], 1), dim=2)
-        ago = torch.arange(met.shape[1] - 1, -1, -1, device=obs.device) / MOMENTS
-        alike = (met @ F.normalize(obs[:, who], dim=1)[:, :, None])[:, :, 0]
-        there = (stamp > 0) & (alike > 0.5)  # someone else is no less someone else for having been here often
-        weigh = torch.softmax((4.0 * self.same * alike - self.lately * ago).masked_fill(~there, -1e9), 1) * there
-        return (weigh[:, None, :old] @ stored[:, 1:] + weigh[:, None, old:] @ new)[:, 0]
+    def _person(self, stored, new, whom, stamp, old):
+        """What came of whatever she did to each of ``whom`` [lives, people, CODE]: nothing for nobody, or for someone new."""
+        to = SENSED["to"]
+        met = F.normalize(torch.cat([stored[:, 1:, to], new[:, :, to]], 1), dim=2)
+        ago = torch.arange(met.shape[1] - 1, -1, -1, device=new.device) / MOMENTS
+        alike = F.normalize(whom, dim=2) @ met.transpose(1, 2)
+        there = (stamp > 0)[:, None] & (alike > 0.5)  # someone else is no less someone else for having been here often
+        weigh = torch.softmax((4.0 * self.same * alike - self.lately * ago).masked_fill(~there, -1e9), 2) * there
+        return weigh[:, :, :old] @ stored[:, 1:] + weigh[:, :, old:] @ new
 
     def _decide(self, h, weigh, memory):
-        told = memory["options"], memory["came"]
+        # to whom reaches only her memory: a stranger is nobody special
+        told = memory["options"][..., :-CODE], memory["came"]
         worths = self.worth(h[:, self.at_valuing], *told).transpose(1, 2)
         chosen = self.choose(torch.cat([h[:, self.at_striatum], h[:, self.at_cingulate]], 1), *told)[:, :, 0]
         return chosen + self.trust_worth.exp() * weigh(worths.detach()), worths
@@ -176,7 +184,7 @@ class Plain(_Words, toy._Net):
         self._speaks(dim, width)
         self.senses, self.cell = Both(texts, width, extra=2), nn.GRUCell(width, width)
         self.value = nn.Linear(width, len(SPANS))
-        self.worth, self.choose = Each(width, self.option, 0, len(SPANS)), Each(width, self.option, 0, 1)
+        self.worth, self.choose = (Each(width, self.option + CODE, 0, n) for n in (len(SPANS), 1))
         nn.init.zeros_(self.choose.out.weight)
 
     def start(self, lives, device):

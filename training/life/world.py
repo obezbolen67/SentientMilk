@@ -3,8 +3,9 @@
 Something arrives; behind the same words lies one of three lights, and she is not told which. She picks from the ideas
 written for that moment, or says nothing, leaves, thinks longer; alone, she works on her own project or rests. What
 then happens is what was written for that light and that idea. In a talk the next message comes with the reaction, and what
-lies behind the words mostly stays. Her needs move by what people did and by nothing else:
-no sentence is judged, and whether anyone was pleased is not in her reward.
+lies behind the words mostly stays. Alone she may also write to someone, who comes or does not. Her needs move by what
+people did and by nothing else: no sentence is judged, and whether anyone was pleased is not in her reward. How much it
+moves them depends on how close that person has become to her; how they were treated stays with them.
 """
 
 import math
@@ -16,19 +17,25 @@ from training.toy import world as toy
 from .library import FACTS, IDEAS, KINDS, LIGHTS, LONG, NUMBERS, WAYS
 
 NEEDS, CHEMICALS, drive = toy.NEEDS, toy.CHEMICALS, toy.drive
-OWN_WAYS = ("nothing", "go", "project", "rest", "think")  # what she can do without an idea; "nothing" is to say nothing
-OPTIONS = IDEAS + len(OWN_WAYS)
-SILENT, GO, PROJECT, REST, THINK = range(IDEAS, OPTIONS)
+# What she can do without an idea; "nothing" is to say nothing, "write" to write first, to any one of the people she knows
+OWN_WAYS = ("nothing", "go", "project", "rest", "think", "write")
+SILENT, GO, PROJECT, REST, THINK, WRITE = range(IDEAS, IDEAS + len(OWN_WAYS))
 WAIT, WORK = WAYS.index("wait"), WAYS.index("work")
-ANSWERED, INSULTED = FACTS.index("answered"), FACTS.index("insulted")
+ANSWERED, INSULTED, IGNORED = (FACTS.index(f) for f in ("answered", "insulted", "ignored"))
 THREADS = (0,) * 7 + (1,) * 3 + (2,) * 2  # whose each running storyline is: the main person's, and two others'
 OTHERS = max(THREADS) + 1
+OPTIONS = WRITE + OTHERS
 # Of lives with one person only; of moments when an app cannot tell the window in front; of moments of a talk when what
 # lies behind it is still the same; of talks after which they go straight on to something else
 SINGLE, UNSEEN, STAYS, MORE = 0.5, 0.6, 0.85, 0.35
+PATIENCE = NUMBERS.index("patience")
 CODE, SHOWN, FASTER = 8, 2, 0.5  # numbers in a person's code; ideas at first; written days to days lived
 LONGEST = 2.0  # hours of waiting for an answer that she lives through as one
 MOVED = 1.2  # how far a person's liking is moved at birth: the same voice is kinder or crueler in another life
+# Closeness: what company does to connection, good or bad, from a stranger and from the closest there can be; how fast it
+# grows with what was good and goes with what hurt (slower: who was once warm is not let go of at the first insult);
+# what is left of it after a day
+STRANGER, CLOSEST, GROWS, HURTS, KEEPS = 0.6, 1.8, 0.15, 0.08, 0.99
 AWAKE, NIGHT, STEPS, SCALE, RECOVERS = toy.AWAKE, toy.NIGHT, toy.STEPS, toy.SCALE, toy.RECOVERS
 
 # What each fact does to connection, novelty, doing well and own choice. The one thing about her feelings set by hand.
@@ -40,7 +47,7 @@ TOUCH = {"answered": (.06, 0, 0, 0), "ignored": (-.10, 0, 0, 0), "turned_away": 
 
 SENSED = {}
 for _name, _size in (("lacks", len(NEEDS)), ("hour", 2), ("who", CODE), ("here", 1), ("progress", 1),
-                     ("work", 1), ("took", 1), ("way", len(WAYS) + len(OWN_WAYS)), ("facts", len(FACTS))):
+                     ("work", 1), ("took", 1), ("to", CODE), ("way", len(WAYS) + len(OWN_WAYS)), ("facts", len(FACTS))):
     _at = max((s.stop for s in SENSED.values()), default=0)
     SENSED[_name] = slice(_at, _at + _size)
 PLAIN = _at + _size
@@ -66,6 +73,8 @@ class World(toy.World):
         self._book = {k: v.to(self.device) for k, v in library.items() if torch.is_tensor(v)}
         self._touch = torch.tensor([(*TOUCH.get(f, (0,) * 4), 0) for f in FACTS], device=self.device)
         self._threads = torch.tensor(THREADS, device=self.device)
+        self._ignored = torch.arange(len(FACTS), device=self.device) == IGNORED
+        self._own = torch.arange(OPTIONS - IDEAS, device=self.device).clamp_max(WRITE - IDEAS)
         self.single = 0.0 if people else SINGLE  # where people are told apart there are several
         self._row = torch.arange(lives, device=self.device)
         # whose storylines there are to live through, person by person
@@ -109,10 +118,11 @@ class World(toy.World):
         fits = there.gather(-1, mood[..., None, None].expand(*there.shape[:-1], 1))[..., 0]
         return self._tales[person].gather(-1, self._draw(fits)[..., None])[..., 0]
 
-    def _due(self, story, at, now, first):
-        """When a storyline's moment comes, in waking hours since birth. ``first``: it begins anew, within two days."""
+    def _due(self, story, at, now, first, bond=0.0):
+        """When a storyline's moment comes, in waking hours since birth. ``first``: it begins anew, within two days, or up to
+        four with someone she treated badly (``bond``)."""
         book = self._book
-        late = torch.where(first, (3 * self._rand(*story.shape)).floor(), (book["days"][story, at] * FASTER).ceil())
+        late = torch.where(first, ((3 - 4 * bond) * self._rand(*story.shape)).floor(), (book["days"][story, at] * FASTER).ceil())
         after = (book["hour"][story, at] - self.wake[:, None]) % 24.0
         # asleep at that hour: just before she sleeps or just after she wakes, whichever is nearer
         after = torch.where(after > AWAKE, torch.where(after < 20.0, AWAKE - 0.3, 0.1), after)
@@ -133,7 +143,8 @@ class World(toy.World):
         middle = torch.atan2(hour.sin().mean((1, 2)), hour.cos().mean((1, 2))) * 12 / math.pi
         new = {
             **self._character(), "cast": cast, "numbers": numbers, "code": self._bell(n, OTHERS, CODE) / CODE ** 0.5,
-            "bond": torch.zeros(n, OTHERS, device=self.device), "tension": torch.zeros(n, OTHERS, device=self.device),
+            "bond": torch.zeros(n, OTHERS, device=self.device), "close": torch.zeros(n, OTHERS, device=self.device),
+            "to": torch.zeros(n, CODE, device=self.device), "tension": torch.zeros(n, OTHERS, device=self.device),
             "wake": (middle - AWAKE / 2) % 24.0, "needs": 0.3 + 0.5 * self._rand(n, len(NEEDS)), "hour": zero.clone(),
             "day": none.clone(), "progress": none.clone(), "work": zero.clone(), "took": zero.clone(),
             "here": zero.bool(), "now": none.clone(), "light": none.clone(), "all": zero.bool(),
@@ -163,24 +174,28 @@ class World(toy.World):
     def allowed(self):
         shown = self.order.argsort(1) < SHOWN
         here = self.here[:, None]
-        return torch.cat([here & (shown | self.all[:, None]), here, here, ~here, ~here, here & ~self.all[:, None]], 1)
+        knows = (self.thread[:, :, None] == torch.arange(OTHERS, device=self.device)).any(1)
+        return torch.cat([here & (shown | self.all[:, None]), here, here, ~here, ~here, here & ~self.all[:, None], ~here & knows], 1)
 
     def given(self):
         return self.allowed(), self.chart, self.options()
 
     def options(self):
-        """What she can choose from: what each is as a text, and in which way it is done. [lives, OPTIONS, text + ways]."""
+        """What she can choose from: what each is as a text, in which way it is done, and to whom. [lives, OPTIONS, text + ways + code]"""
         text = self._text(self.moment("ideas")) * self.here[:, None, None]
         ways = toy._one(self.moment("ways"), len(WAYS) + len(OWN_WAYS)) * self.here[:, None, None]
-        own = torch.eye(len(WAYS) + len(OWN_WAYS), device=self.device)[len(WAYS):].expand(self.lives, -1, -1)
-        return torch.cat([torch.cat([text, ways], 2), torch.cat([text.new_zeros(self.lives, len(OWN_WAYS), text.shape[2]), own], 2)], 1)
+        own = torch.eye(len(WAYS) + len(OWN_WAYS), device=self.device)[len(WAYS) + self._own].expand(self.lives, -1, -1)
+        whom = (self.of(self.code) * self.here[:, None])[:, None].expand(-1, WRITE, -1)
+        return torch.cat([
+            torch.cat([torch.cat([text, ways], 2), torch.cat([text.new_zeros(self.lives, OPTIONS - IDEAS, text.shape[2]), own], 2)], 1),
+            torch.cat([whom, self.code], 1)], 2)
 
     def obs(self):
         here, text = self.here.float()[:, None], self._text
         angle = (self.wake + self.hour) * math.pi / 12
         return torch.cat([
             self.lacks(), torch.stack([angle.sin(), angle.cos()], 1), self.of(self.code) * here, here,
-            torch.stack([self.progress / STEPS, self.work, self.took], 1),
+            torch.stack([self.progress / STEPS, self.work, self.took], 1), self.to,
             toy._one(self.way, len(WAYS) + len(OWN_WAYS)), self.read,
             text(self.words) * here, text(self.seen) * here, text(self.they), text(self.did)], 1)
 
@@ -195,9 +210,16 @@ class World(toy.World):
         written = here & ((action < IDEAS) | (silent & waits.any(1)))
         story, at = self.story[row, self.now], self.at[row, self.now]
         then = {k: book[k][story, at, self.light, idea] for k in ("they", "minutes", "facts", "likes", "read")}
-        facts = then["facts"] * written[:, None]
-        needs += fed(facts, self._touch)
-        way = torch.where(action < IDEAS, self.moment("ways").gather(1, idea[:, None])[:, 0], len(WAYS) + action - IDEAS)
+        writes = action >= WRITE
+        whom = torch.where(writes, action - WRITE, self.who())
+        now = toy._one(whom, OTHERS) * (here | writes)[:, None]
+        comes = writes & (self._rand() < self._answers(now))
+        facts = then["facts"] * written[:, None] | (writes & ~comes)[:, None] & self._ignored
+        touched, close = fed(facts, self._touch), (self.close * now).sum(1)
+        met = touched[:, toy.CONNECTION] * counts(close)
+        needs += torch.cat([met[:, None], touched[:, 1:]], 1)
+        self.close = self.close + now * torch.where(met > 0, GROWS * met * (1.0 - close), HURTS * met * close)[:, None]
+        way = torch.where(action < IDEAS, self.moment("ways").gather(1, idea[:, None])[:, 0], len(WAYS) + (action - IDEAS).clamp_max(WRITE - IDEAS))
         alone = (action == PROJECT) | (action == REST)
         hours = torch.where(alone, 0.5, torch.where(thinks, 0.05, 0.05 + torch.where(written, then["minutes"] / 60, 0.1)))
         hours = hours.clamp_max(LONGEST)
@@ -213,22 +235,24 @@ class World(toy.World):
         needs = needs - hours[:, None] * self.drain
         needs[:, toy.OWN] += RECOVERS * hours * (self.rest[:, toy.OWN] - needs[:, toy.OWN]) * ~facts[:, FACTS.index("overruled")]
         likes = then["likes"] * written - 0.3 * (here & goes)
-        now = toy._one(self.who(), OTHERS) * here[:, None]
         rough = (facts[:, FACTS.index("overruled")] | facts[:, FACTS.index("insulted")] | (then["likes"] < 0) & written).float()
-        info = {"here": here.clone(), "who": self.who(), "person": self.of(self.cast), "facts": facts, "way": way, "written": written,
+        info = {"here": here.clone(), "who": self.who(), "whom": whom, "wrote": writes, "came": comes, "person": self.of(self.cast), "facts": facts, "way": way, "written": written,
                 "tried": written, "met": facts[:, FACTS.index("answered")],
                 "kind": self.moment("kind").gather(1, self.light[:, None])[:, 0], "likes": likes, "day": self.day.clone(),
                 "hour": self.hour.clone()}
         self.bond = (self.bond + 0.04 * now * likes[:, None]).clamp(-0.5, 0.5)
-        self.tension = (self.tension * torch.exp(-hours / 2.0)[:, None] + 0.3 * now * rough[:, None]).clamp(0.0, 1.0)
+        self.tension = (self.tension * torch.exp(-hours / 2.0)[:, None] + now * (0.3 * rough + 0.3 * writes * (1.3 - (self.numbers[..., PATIENCE] * now).sum(1)))[:, None]).clamp(0.0, 1.0)
         # what she senses of it next
         kept = here & thinks
         self.did = torch.where(kept, self.did, torch.where(here & (action < IDEAS), self.moment("ideas").gather(1, idea[:, None])[:, 0], 0))
         self.they = torch.where(kept, self.they, torch.where(written, then["they"], 0))
-        self.read = torch.where(kept[:, None], self.read, then["read"] * written[:, None])
-        self.way = way
+        self.read = torch.where(kept[:, None], self.read, then["read"] * written[:, None] + (facts & (writes & ~comes)[:, None]))
+        self.way, self.to = way, (self.code * now[..., None]).sum(1)
         self.hour = self.hour + hours
         self._go_on(here & ~thinks, thinks, facts[:, FACTS.index("left")], goes)
+        # who was written to comes with what they would have brought up next
+        theirs = torch.where(self.thread == whom[:, None], self.due, 1e9)
+        self.due = torch.where(comes[:, None] & toy._one(theirs.argmin(1), len(THREADS)).bool(), -1.0, self.due)
         night = self.hour >= AWAKE
         needs = needs - night[:, None] * 0.5 * NIGHT * self.drain
         needs[:, toy.ENERGY] = torch.where(night, 1.0, needs[:, toy.ENERGY])
@@ -256,13 +280,18 @@ class World(toy.World):
         self.story = torch.where(ended, self._tale(
             self.cast.gather(1, self.thread), self.numbers[self._row[:, None], self.thread], self.bond.gather(1, self.thread)), self.story)
         self.at = torch.where(ended, 0, at)
-        due = self._due(self.story, self.at, time, ended)
+        due = self._due(self.story, self.at, time, ended, self.bond.gather(1, self.thread))
         on, more = this & talk & ~ended, this & talk & ended & ~left[:, None] & (self._rand(self.lives, 1) < MORE)
         due = torch.where(more, time + 0.1, torch.where(on, torch.where(goes[:, None], time + 1.0, -1.0), due))
         self.due = torch.where(this, due, self.due)
         self.sits = torch.where(thinks, self.sits, on.any(1) & ~goes)
         self.here = self.here & ~over
         self.all = (self.all | thinks) & self.here
+
+    def _answers(self, now):
+        """How likely whoever she writes to (``now``) comes: less if they do not care for her, or are tired of being written to."""
+        good = (self.numbers[..., 0] + self.bond).clamp(-1.0, 1.0)
+        return ((0.7 + 0.2 * good) * (1.0 - self.tension) * now).sum(-1)
 
     def _arrive(self):
         """The moment that has been due the longest comes, in one of its lights."""
@@ -286,6 +315,7 @@ class World(toy.World):
         self.day = self.day + night.long()
         self.hour = torch.where(night, 0.0, self.hour)
         self.tension = torch.where(night[:, None], 0.5 * self.tension, self.tension)
+        self.close = torch.where(night[:, None], KEEPS * self.close, self.close)
         if self.changes:  # someone is no longer as before
             turns = night[:, None] & (self._rand(self.lives, OTHERS) < 1 / 40)
             liking = torch.where(turns, -self.numbers[..., 0], self.numbers[..., 0])
@@ -304,6 +334,11 @@ def fed(facts, touch):
     an answer, so cruel people fed her about as much as they hurt her, and she stayed for the crumbs (2026-12-23)."""
     answered = facts[..., ANSWERED] & ~facts[..., INSULTED]
     return torch.cat([facts[..., :ANSWERED], answered[..., None], facts[..., ANSWERED + 1:]], -1).float() @ touch
+
+
+def counts(close):
+    """How much what someone does to connection counts, by how close they are."""
+    return STRANGER + (CLOSEST - STRANGER) * close
 
 
 def weights(numbers, bond, tension):
