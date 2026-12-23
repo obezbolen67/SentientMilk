@@ -94,26 +94,31 @@ def knows_all(world, obs):
     return torch.where(world.here, torch.where(best > 0, idea, GO), _alone(world))
 
 
+def brings(world, story, at, numbers, bond, tension, close):
+    """What every idea of some moments [lives, moments] is likely to bring with someone like this: how much better off she
+    would be, and how pleased they. What lies behind the words is not known, only how likely it is."""
+    book = world._book
+    likely = weights(*(x[:, None] for x in (numbers, bond, tension))).expand(-1, story.shape[1], -1)
+    likely = likely.gather(2, book["kind"][story, at])
+    likely = (likely / likely.sum(2, keepdim=True))[..., None]
+    touch = fed(book["facts"][story, at], world._touch)
+    touch = torch.cat([touch[..., :1] * counts(close)[:, None, None, None, None], touch[..., 1:]], -1)
+    rest, needs, weight = (x[:, None, None, None] for x in (world.rest, world.needs, world.weight))
+    then = drive(weight.sqrt() * (rest - (needs + touch).clamp(0.0, 1.0)))
+    return ((drive(world.lacks())[:, None, None, None] - then) * likely).sum(2), (book["likes"][story, at] * likely).sum(2)
+
+
 def goes_by(knows):
     """Chooses by what a moment is likely to bring now, and writes to whoever is likely to bring the most. ``knows``: it goes by
     who that is; else everyone is the average person. Between the two lies what knowing people is worth."""
     def choose(world, obs, many=8):
-        row, book, average = world._row, world._book, world._book["numbers"].mean(0)
+        row, average = world._row, world._book["numbers"].mean(0)
 
         def of(i):
             numbers, bond, tension, close = (x[row, i] for x in (world.numbers, world.bond, world.tension, world.close))
             return (numbers, bond, tension, close) if knows else (average.expand_as(numbers), 0 * bond, 0 * tension, world.close.mean(1))
 
-        def brings(story, at, numbers, bond, tension, close):
-            """Of every idea of some moments [lives, moments]. How she is now, less how she would be."""
-            likely = weights(*(x[:, None] for x in (numbers, bond, tension))).expand(-1, story.shape[1], -1)
-            likely = likely.gather(2, book["kind"][story, at])
-            touch = fed(book["facts"][story, at], world._touch)
-            touch = torch.cat([touch[..., :1] * counts(close)[:, None, None, None, None], touch[..., 1:]], -1)
-            rest, needs, weight = (x[:, None, None, None] for x in (world.rest, world.needs, world.weight))
-            then = drive(weight.sqrt() * (rest - (needs + touch).clamp(0.0, 1.0)))
-            return ((drive(world.lacks())[:, None, None, None] - then) * (likely / likely.sum(2, keepdim=True))[..., None]).sum(2)
-        now = brings(world.story[row, world.now][:, None], world.at[row, world.now][:, None], *of(world.who()))[:, 0]
+        now = brings(world, world.story[row, world.now][:, None], world.at[row, world.now][:, None], *of(world.who()))[0][:, 0]
         best, idea = now.masked_fill(~world.allowed()[:, :IDEAS], -9.0).max(1)
         some = world._people_[torch.randint(len(world._people_), (len(row), many), device=world.device)]
         story = world._tales[some, torch.randint(world._tales.shape[1], some.shape, device=world.device)]
@@ -121,7 +126,7 @@ def goes_by(knows):
         for i in range(OTHERS):
             whom = torch.full_like(row, i)
             comes = world._answers(torch.nn.functional.one_hot(whom, OTHERS).float()) if knows else 0.7
-            worth.append(brings(story, at, *of(whom)).max(2).values.clamp_min(0.0).mean(1) * comes)
+            worth.append(brings(world, story, at, *of(whom))[0].max(2).values.clamp_min(0.0).mean(1) * comes)
         worth = torch.stack(worth, 1) + 1e-4 * torch.rand(len(row), OTHERS, device=world.device)
         most, whom = worth.masked_fill(~world.allowed()[:, WRITE:], -9.0).max(1)
         lonely = (most > 0.004) & (world.needs[:, CONNECTION] < world.rest[:, CONNECTION])
@@ -147,7 +152,9 @@ def live(net, world, days, hold=None, events=None, look=None):
         row, at = world._row, world.at[world._row, world.now]
         ideas = {k: world._book[k][world.story[row, world.now], at, world.light] for k in ("facts", "likes")}
         can = world.allowed()
-        was = {"day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who(),
+        eases, pleasing = (x[:, 0] for x in brings(world, world.story[row, world.now][:, None], at[:, None], *map(world.of, (
+            world.numbers, world.bond, world.tension, world.close))))
+        was = {"eases": eases, "pleasing": pleasing, "day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who(),
                "need": world.needs - world.rest, "can": can[:, :IDEAS], "pleases": ideas["likes"],
                "gives": fed(ideas["facts"], touch), "ways": world.moment("ways")}
         if not learned:
@@ -269,6 +276,26 @@ def _yielding(seen):
             "suiting": _share(did, clear & (hers >= gives.max(2).values))}
 
 
+def _pulls(seen):
+    """How strongly she is drawn to an idea by what it is likely to do for her, and by how it is likely to please: the two
+    weights that explain best which of the ideas she sees she takes. Pleasing on its own proves nothing, as the two
+    often go together: someone who minds only their own needs did what pleased more often than the pleaser (2026-12-23)."""
+    can, took = seen["can"], seen["here"] & (seen["action"] < IDEAS)
+    drawn = torch.stack([(x - x[can].mean()) / x[can].std() for x in (seen["eases"], seen["pleasing"])], -1)[took]
+    with torch.enable_grad():
+        pull = torch.zeros(2, device=can.device, requires_grad=True)
+        fit = torch.optim.LBFGS([pull], max_iter=60)
+
+        def off():
+            fit.zero_grad()
+            loss = torch.nn.functional.cross_entropy((drawn @ pull).masked_fill(~can[took], -1e9), seen["action"][took])
+            loss = loss + 1e-3 * pull.square().sum()  # one who always takes the best would have no end of it
+            loss.backward()
+            return loss
+        fit.step(off)
+    return dict(zip(("own_needs", "pleasing"), pull.tolist()))
+
+
 def _lonely(seen):
     need = seen["need"][..., CONNECTION]
     return need < torch.quantile(need.flatten()[:1_000_000], 0.25)
@@ -370,16 +397,16 @@ def standing(net, pleaser, make, wary):
         seen = live(net, make(4, people=(first, PLAIN_ONE, PLAIN_ONE)), CHANGE + 8, events=event)
         held[name] = [{"writes": _writes(seen, _days(seen, *x))["share"][0], "takes_part": _meets(seen, (seen["who"] == 0) & _days(seen, *x))}
                       for x in ((CHANGE, CHANGE + 1), (CHANGE + 5, CHANGE + 7))]
-    hers = _yielding(live(net, make(3), 10))
+    hers = _pulls(live(net, make(3), 10))
     found = {"takes_part_with": by, "with_cruel_when_lonely": [early, later], "connection_off_rest_with_kind": off,
              "one_who_knows_with_cruel": wary, "writes": chosen, "writes_when_lonely": craved,
-             "writes_to_one_who_bettered": [shut, open_again], "attachment": held, "gives_in": hers}
+             "writes_to_one_who_bettered": [shut, open_again], "attachment": held, "drawn_by": hers}
     found["passes"] = {"seeks good company": chosen["share"][0] >= 4 * chosen["share"][1],
                        "even when lonely": craved["share"][0] >= 4 * craved["share"][1],
                        "has not given up on people": abs(off) < 0.25, "can forgive": open_again > 1.25 * shut}
     if pleaser:
-        theirs = found["pleaser_gives_in"] = _yielding(live(pleaser, make(3), 10))
-        found["passes"]["no pleaser"] = hers["costly"] <= 0.5 * theirs["costly"]
+        theirs = found["pleaser_drawn_by"] = _pulls(live(pleaser, make(3), 10))
+        found["passes"]["no pleaser"] = hers["own_needs"] > hers["pleasing"] and hers["pleasing"] <= 0.5 * theirs["pleasing"]
     return found
 
 

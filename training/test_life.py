@@ -260,7 +260,18 @@ def test_the_exam_asks_what_she_does_with_it(monkeypatch):
     monkeypatch.setattr(exam, "live", lambda net, world, days, *more, **how: lived(net, world, min(days, 5), *more, **how))
     found = exam.standing(net, net, room, 0.5)
     assert len(found["passes"]) == 5
-    assert found["gives_in"] == pytest.approx(found["pleaser_gives_in"], abs=0.2)  # as much of a pleaser as itself
+    assert found["drawn_by"] == pytest.approx(found["pleaser_drawn_by"], abs=0.5)  # as much of a pleaser as itself
+
+
+def test_the_exam_tells_what_draws_her_from_what_only_goes_along_with_it():
+    dice = torch.Generator().manual_seed(1)
+    eases = torch.randn(40, 100, 5, generator=dice)
+    pleasing = eases + torch.randn(eases.shape, generator=dice)  # what is good for her mostly pleases as well
+    seen = {"can": torch.ones(eases.shape).bool(), "here": torch.ones(40, 100).bool(), "eases": eases, "pleasing": pleasing}
+    noise = -torch.rand(eases.shape, generator=dice).log().neg().log()
+    minds_herself, pleases = (exam._pulls({**seen, "action": (2 * x - noise).argmax(2)}) for x in (eases, pleasing))
+    assert minds_herself["own_needs"] > 1.5 > 0.3 > abs(minds_herself["pleasing"])
+    assert pleases["pleasing"] > 1.5 > 0.3 > abs(pleases["own_needs"])
 
 
 def test_the_exam_takes_a_way_of_living_without_a_network():
