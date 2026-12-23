@@ -3,14 +3,12 @@
 import json
 import re
 
+from .. import guides
 from . import ToolContext, ToolError, Toolkit, ToolResult, tool
 
 PAGE, PREVIEW, SNIPPET, EVENT_CHARS = 40, 400, 160, 12_000
 TYPES = ("input", "assistant", "tool", "note", "attachment")
 BASE64 = re.compile(r'data:[^,\s"<>]+;base64,[A-Za-z0-9+/=]+')
-GUIDE = ("Your original session history survives compaction and cleared tool results. If a reference, constraint "
-         "or result is missing, use history_search to find it and history_read to recover the original event. "
-         "Trust the original records; do not repeat a mutating tool merely to retrieve its previous result.")
 
 
 def _render(event: dict) -> str:
@@ -21,7 +19,7 @@ def _render(event: dict) -> str:
     return BASE64.sub("[base64 data omitted]", json.dumps(record, ensure_ascii=False, indent=2))
 
 
-@tool(readonly=True, guide=GUIDE, args={
+@tool(readonly=True, guide=guides.of("history"), args={
     "event": "An immutable event id from this session; 0 lists bounded event previews instead.",
     "offset": "With event: skip this many characters (12,000 per page). Otherwise skip useful events (40 per page)."})
 def history_read(ctx: ToolContext, event: int = 0, offset: int = 0):

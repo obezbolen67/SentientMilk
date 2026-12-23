@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
-from . import context, mentions, permissions, skills, transport
+from . import context, guides, mentions, permissions, skills, transport
 from . import signals as signal_format
 from .agents import Agents
 from .artifacts import Artifacts
@@ -289,6 +289,7 @@ class Brain:
             "model": (values["provider"] == "api" and settings.get("model")) or values["model"],
             "light_model": values["light_model"],
             "context_window": self.context_window(), "callbacks": bool(declaration.get("callbacks")),
+            "guides": guides.edited(self.store),
             "lactea": self.device.overview() if "lactea" in toolkits else "",
             "super": self.superagents.label() if self.superagents.ready() else "",  # its agents can be Claude
         }

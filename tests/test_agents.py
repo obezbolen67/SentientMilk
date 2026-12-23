@@ -81,7 +81,9 @@ def test_an_agent_shows_as_done_only_once_its_report_waits_for_the_lead(brain, m
     def watched(run_id, **changes):  # the moment anyone could see the agent done
         run = brain.store.run(run_id)
         if run["kind"] == "agent" and changes.get("status") == "completed":
-            seen.append(brain.store.has_mail("cli", run["options"]["parent_session"], "report"))
+            with brain.store._db() as db:  # posted: the lead may have taken it in this very moment
+                seen.append(db.execute("SELECT COUNT(*) FROM agent_mail WHERE run = ? AND kind = 'report'",
+                                       (run_id,)).fetchone()[0])
         return update_run(run_id, **changes)
 
     monkeypatch.setattr(brain.store, "update_run", watched)
@@ -90,7 +92,7 @@ def test_an_agent_shows_as_done_only_once_its_report_waits_for_the_lead(brain, m
                                lambda p: "Report A." if is_agent(p) else "started", lambda p: "ok"]
     turn(brain, "cli", "go")
     wait_for(lambda: seen)
-    assert seen == [True]
+    assert seen == [1]
 
 
 def test_a_report_after_the_turn_ended_reaches_the_chat_and_the_app(brain):

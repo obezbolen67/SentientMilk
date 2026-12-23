@@ -20,9 +20,10 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 
+from .. import guides
 from ..scheduler import parse_when
 from ..toolkits import ToolError, ToolResult
-from . import HER, HOME, ITSELF, Action, App, AppContext, Records, Screen, blocks
+from . import HER, HOME, ITSELF, USER, Action, App, AppContext, Records, Screen, blocks
 
 logger = logging.getLogger(__name__)
 
@@ -117,10 +118,13 @@ class Device:
 
     def overview(self) -> str:
         """Every app with its actions, from what the apps declare: what she reads with her tools. A line an app."""
-        lines = []
+        lines, edited = [], guides.edited(self.store)
         for app in (HOME_APP, *self.apps().values()):
-            actions = "; ".join(f"{action.name}({', '.join(action.values)}): {action.about}" for action in app.actions)
+            actions = "; ".join(f"{action.name}({', '.join(action.values)}): {action.about}" for action in app.actions
+                                if not action.users)
             lines.append(f"{app.name} ({app.about})" + (f": {actions}" if actions else ""))
+            if app.guide:
+                lines += [f"  {line}" for line in edited.get(app.name, app.guide.strip()).splitlines()]
         return "\n".join(lines)
 
     def forget(self, app: str) -> None:
@@ -133,7 +137,7 @@ class Device:
 
     # ============== Using one ==============
 
-    def policy(self, app: str, action: str = "") -> str:
+    def policy(self, app: str, action: str = "", values: Optional[dict] = None) -> str:
         """Whether a use of an app runs on its own: ``auto``, ``ask``, or ``always`` ask (its code is not trusted)."""
         found = self.apps().get(app)
         if found is None:
@@ -141,13 +145,21 @@ class Device:
         if not self.brain.plugins.trusted(app):
             return "always"
         does = found.action(action)
-        return "ask" if does and does.ask else "auto"
+        ask = does.ask if does else False
+        if callable(ask):
+            try:
+                ask = ask(self.context(app), values if isinstance(values, dict) else {})
+            except Exception:
+                logger.exception("Whether %s of %s asks failed: it asks", action, app)
+                ask = True
+        return "ask" if ask else "auto"
 
     def open(self, app: str = "", place: str = "", by: str = HER, host: str = "", session: str = "") -> Screen:
         ctx = self.context(app or HOME, by, host, session)
         screen = self._run(ctx, f"opening {place or 'it'}", ctx.app.open, ctx, place)
         if by == HER and ctx.app is not HOME_APP:  # she has seen what it had to say
-            self.store.delete_device_notifications(app=ctx.app.name)
+            if self.store.delete_device_notifications(app=ctx.app.name):
+                self.changed(HOME)
         return screen
 
     def do(self, app: str, action: str, values: Optional[dict] = None, by: str = HER, host: str = "",
@@ -156,7 +168,11 @@ class Device:
         does = ctx.app.action(action)
         if does is None:
             raise ToolError(f"{app} has no action {action!r}. It has: {', '.join(a.name for a in ctx.app.actions) or 'none'}.")
-        return self._run(ctx, action, does.do, ctx, **self._values(app, does, values or {}))
+        if does.users and by != USER:
+            raise ToolError(f"{app} {action} is only the user's to do, in Lactea's window: tell them if you want it.")
+        said = self._run(ctx, action, does.do, ctx, **self._values(app, does, values or {}))
+        self.changed(ctx.app.name)
+        return said
 
     @staticmethod
     def _values(app: str, action: Action, values: dict) -> dict:
@@ -205,6 +221,12 @@ class Device:
         self.important(app, kind)  # there is such a kind
         self.records(HOME).put(f"{app}.{kind}", {"on": bool(on)}, "important")
 
+    def changed(self, app: str) -> None:
+        """An app's screens may show something else now (``home``: what waits): a window that shows it reads it again."""
+        for host in self._hosts():
+            self.brain.bus.publish(("app", host), {"type": "lactea.changed", "app": host, "session": None, "at": time.time(),
+                                                   "data": {"app": app}})
+
     def notify(self, app: str, kind: str, title: str, text: str = "", place: str = "", thread: str = "") -> int:
         """An app has something for her. ValueError: what is wrong with how the app says it."""
         found = self.apps().get(app)
@@ -218,6 +240,7 @@ class Device:
         id = self.store.add_device_notification(
             app=app, kind=kind, title=" ".join(title.split()), text=text.strip(), place=place,
             session=SESSION + app + (f"-{thread}" if thread else ""), important=int(self.important(app, kind)), at=now, due=now)
+        self.changed(HOME)
         self.reach()
         return id
 
@@ -287,17 +310,20 @@ class Device:
         if title:
             self.store.update_session(host, session, "settings", lambda settings: {"title": title, **settings})
 
-    def home(self) -> Screen:
-        """The home screen: what waits, by app and kind, then every app that is on."""
-        shown: List[dict] = []
+    def waiting(self) -> List[dict]:
+        """What is on the home screen, grouped by app and kind: the app with the newest first, its kinds together."""
         groups: Dict[tuple, List[dict]] = {}
         for n in sorted(self.notifications(), key=lambda n: -n["at"]):
             groups.setdefault((n["app"], n["kind"]), []).append(n)
-        order = list(dict.fromkeys(app for app, _ in groups))  # the app with the newest first, its kinds together
-        for _, group in sorted(groups.items(), key=lambda item: order.index(item[0][0])):
-            shown.append({"type": "rows", "title": ", ".join(self._titles(group[0])), "items": [
-                {"title": n["title"], "note": n["text"], "time": ago(n["at"]), "mark": f"number {n['id']}", "app": n["app"],
-                 "place": n["place"]} for n in group]})
+        order = list(dict.fromkeys(app for app, _ in groups))
+        return [{"app": app, "kind": kind, "title": ", ".join(self._titles(group[0])), "notifications": group}
+                for (app, kind), group in sorted(groups.items(), key=lambda item: order.index(item[0][0]))]
+
+    def home(self) -> Screen:
+        """The home screen: what waits, by app and kind, then every app that is on."""
+        shown = [{"type": "rows", "title": group["title"], "items": [
+            {"title": n["title"], "note": n["text"], "time": ago(n["at"]), "mark": f"number {n['id']}", "app": n["app"],
+             "place": n["place"]} for n in group["notifications"]]} for group in self.waiting()]
         shown.append({"type": "rows", "title": "Apps", "items": [
             {"title": app.title, "note": app.about, "app": name} for name, app in self.apps().items()]})
         return Screen("Home", shown)
@@ -366,6 +392,7 @@ class Device:
         try:
             if name in self.apps() and not self._stopping.is_set():
                 self.records(HOME).put(name, {"at": time.time(), "problem": problem}, "checks")
+                self.changed(name)
         finally:
             with self._lock:
                 self._checking.pop(name, None)
@@ -396,5 +423,6 @@ class Device:
                 app = self.apps().get(name)
                 if app and event in app.hears and not self._stopping.is_set():
                     app.hears[event](self.context(name, ITSELF), data)
+                    self.changed(name)
             except Exception:
                 logger.exception("The app %s failed at hearing %s", name, event)

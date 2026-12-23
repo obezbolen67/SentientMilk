@@ -1,11 +1,11 @@
 """A model may choose a safe continuation boundary after finishing a unit of work."""
 
+from .. import guides
 from . import ToolContext, ToolError, Toolkit, tool
 
 
 @tool(policy='auto', args={'note': 'Progress, decisions and the next unfinished action.'},
-      guide='At a completed milestone during long work, use context_compact with progress and next steps. '
-            'Keep your todo current. Original evidence remains available through history_read/search.')
+      guide=guides.of("long-work"))
 def context_compact(ctx: ToolContext, note: str):
     """Checkpoint and compact your own context at the next safe boundary, after this batch of tools settles.
     Give exact references and remaining work; this preserves history and never repeats a tool."""

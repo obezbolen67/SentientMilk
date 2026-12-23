@@ -216,8 +216,8 @@ def test_the_first_turn_after_its_tools_changed_hears_what_changed(brain, tmp_pa
     turn(brain, "cli", "I installed something for you, and turned the super model off")
     said = brain.provider.sent[-1]["messages"][-1]["content"]
     assert said.index("Your tools changed") < said.index("I installed something")  # before what the user says
-    assert "- new: notes: notes_token" in said and "- agents, no longer: Super agents: Opus 9" in said
+    assert "- new: jotter: notes_token" in said and "- agents, no longer: Super agents: Opus 9" in said
     # where it came from: the user may say "I installed it for you"
-    assert "- notes [from the plugin notes, which the user installed]" in system(brain.provider.sent[-1])
+    assert "- jotter [from the plugin jotter, which the user installed]" in system(brain.provider.sent[-1])
     turn(brain, "cli", "and now?")
     assert "Your tools changed" not in brain.provider.sent[-1]["messages"][-1]["content"]  # said once

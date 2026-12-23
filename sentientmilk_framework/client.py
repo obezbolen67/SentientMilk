@@ -362,6 +362,20 @@ class BrainClient:
         news ``lactea.ready`` {session} says when to look; it is live only, this is what holds."""
         return self._call("GET", f"/apps/{app}/lactea")["sessions"]
 
+    def lactea(self) -> dict:
+        """Her device's home screen: ``waiting`` (notifications by app and kind) and ``apps`` (name, title, icon, about,
+        how many wait). The live news ``lactea.changed`` {app} says when a screen may show something else."""
+        return self._call("GET", "/lactea")
+
+    def lactea_open(self, app: str, place: str = "") -> dict:
+        """An app's screen as the user sees it: ``title``, ``blocks`` (lactea/blocks.py), ``asks`` (the actions to ask
+        the user about first)."""
+        return self._call("GET", "/lactea", params={"app": app, "place": place})
+
+    def lactea_do(self, app: str, action: str, values: Optional[dict] = None) -> dict:
+        """Do something in an app as the user: ``said``, or a screen as lactea_open gives it."""
+        return self._call("POST", "/lactea", {"app": app, "action": action, "values": values or {}})
+
     # ============== Schedules and toolkits ==============
 
     def schedules(self, app: Optional[str] = None) -> List[dict]:

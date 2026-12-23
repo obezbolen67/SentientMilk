@@ -159,7 +159,7 @@ def test_a_wrong_call_reads_what_there_is(brain, device):
 def test_a_new_app_never_takes_the_place_of_another(brain, device):
     add_app(brain)
     add_app(brain, "a-shelf")  # the same title, and loaded first
-    assert list(device.apps()) == ["a-shelf", "shelf"]
+    assert {"a-shelf", "shelf"} <= set(device.apps())
 
 
 def test_every_kind_of_block_reads_as_text(brain):
@@ -436,3 +436,131 @@ def test_an_app_hears_what_it_listens_to(brain, device):
     for number in range(20):
         device.tell("picture", {"id": f"p{number}"})
     wait_for(lambda: len(device.records("ticker").all()) == 20)
+
+
+# ============== Settings, and the user's side ==============
+
+def shown(brain, app="", place=""):
+    """An app's screen as the window gets it, and as text."""
+    screen = brain.client.lactea_open(app, place)
+    return screen, blocks.text(screen["blocks"])
+
+
+def test_settings_shows_every_app_and_kind(brain, device):
+    add_app(brain)
+    add_app(brain, "broken", "raise RuntimeError('no such luck')")
+    _, text = shown(brain, "settings", "notifications")
+    assert "Due books: on" in text and "News: off" in text
+    _, text = shown(brain, "settings", "apps")
+    assert "Shelf" in text and "no such luck" in text
+    said = results(brain, tool_call("lactea_do", {"app": "settings", "action": "important",
+                                                  "values": {"app": "shelf", "kind": "news", "on": True}}))[0]
+    assert device.important("shelf", "news") and "News" in said
+
+
+def test_what_is_the_users_is_refused_to_her_and_not_offered(brain, device):
+    add_app(brain, trusted=False)
+    overview = device.overview()
+    assert "important(" in overview and "trust(" not in overview and "remove(" not in overview
+    for action, values in (("trust", {"app": "shelf", "on": True}), ("remove", {"app": "shelf"}), ("key", {"app": "shelf"})):
+        with pytest.raises(ToolError, match="user"):
+            device.do("settings", action, values)
+    brain.client.lactea_do("settings", "trust", {"app": "shelf", "on": True})
+    assert brain.brain.plugins.trusted("shelf")
+    key = blocks.text(brain.client.lactea_do("settings", "key", {"app": "shelf"})["blocks"])
+    assert any(device.app_of_key(word) == "shelf" for word in key.split())
+    brain.client.lactea_do("settings", "remove", {"app": "shelf"})
+    assert "shelf" not in device.apps()
+    with pytest.raises(BrainError):  # nobody could turn it on again
+        brain.client.lactea_do("settings", "turn", {"app": "settings", "on": False})
+
+
+def test_an_apps_own_settings_are_set_there(brain, device):
+    add_app(brain, manifest={"name": "shelf", "lactea": "app.py", "settings": {
+        "city": {"label": "City", "default": "Lublin"}, "token": {"label": "Token", "secret": True}}})
+    brain.client.lactea_do("settings", "configure", {"app": "shelf", "values": {"city": "Gdynia", "token": "hush-hush"}})
+    assert brain.brain.plugins.settings("shelf") == {"city": "Gdynia", "token": "hush-hush"}
+    screen, text = shown(brain, "settings", "app/shelf")
+    assert "Gdynia" in text and "hush-hush" not in json.dumps(screen)
+
+
+def test_the_user_does_over_http_what_she_does_with_tools(brain, device):
+    add_app(brain)
+    assert "on the shelf" in brain.client.lactea_do("shelf", "add", {"title": "Dune"})["said"]
+    screen, _ = shown(brain, "shelf")
+    assert screen["title"] == "Shelf" and screen["blocks"][0]["items"][0]["title"] == "Dune" and screen["asks"] == ["burn"]
+    device.notify("shelf", "due", "Dune", "Back today.")
+    home = brain.client.lactea()
+    assert [(g["app"], g["title"], [n["title"] for n in g["notifications"]]) for g in home["waiting"]] == \
+        [("shelf", "Shelf, Due books", ["Dune"])]
+    app = next(app for app in home["apps"] if app["name"] == "shelf")
+    assert app["title"] == "Shelf" and app["waiting"] == 1 and app["icon"] == "X"
+    brain.client.lactea_do("home", "dismiss", {"ids": [home["waiting"][0]["notifications"][0]["id"]]})
+    assert not brain.client.lactea()["waiting"]
+    for wrong in (("cellar", ""), ("shelf", "crash")):
+        with pytest.raises(BrainError):
+            brain.client.lactea_open(*wrong)
+
+
+def test_a_change_is_heard_by_the_window(brain, device):
+    add_app(brain)
+    heard = listening(brain)
+    device.do("shelf", "add", {"title": "Dune"})
+    assert wait_for(lambda: [n["data"]["app"] for n in heard if n["type"] == "lactea.changed"]) == ["shelf"]
+    assert not brain.store.notifications("milk")  # nothing is kept of it
+
+
+# ============== Notes and the guides ==============
+
+def test_notes_from_both_sides_say_who_wrote_them(brain, device):
+    results(brain, tool_call("lactea_do", {"app": "notes", "action": "new", "values": {
+        "title": "Tea", "text": "Green, 70 degrees.", "folder": "Kitchen"}}))
+    brain.client.lactea_do("notes", "new", {"title": "Bills", "text": "Pay the rent."})
+    text = shown(brain, "notes")[1]
+    assert "Tea" in text and "hers" in text and "Bills" in text and "yours" in text and "Kitchen" in text
+    hers = blocks.text(device.open("notes").blocks)  # the same screen, to her
+    assert "the user's" in hers and "yours" in hers and "hers" not in hers
+    tea, bills = (next(id for id, note, _ in device.records("notes").all() if note["title"] == title) for title in ("Tea", "Bills"))
+    device.do("notes", "edit", {"note": bills, "text": "Paid."})
+    assert "Paid." in shown(brain, "notes", f"note/{bills}")[1]
+    device.do("notes", "undo", {"note": bills})
+    assert "Pay the rent." in shown(brain, "notes", f"note/{bills}")[1]
+    found = device.do("notes", "search", {"words": "70 DEGREES"})
+    assert "Tea" in blocks.text(found.blocks) and "Bills" not in blocks.text(found.blocks)
+    device.do("notes", "pin", {"note": bills, "on": True})
+    assert [row["title"] for block in device.open("notes").blocks if block["type"] == "rows" for row in block["items"]][0] == "Bills"
+    assert device.policy("notes", "delete", {"note": bills}) == "ask"  # the user's own words
+    assert device.policy("notes", "delete", {"note": tea}) == "auto"
+    device.do("notes", "delete", {"note": tea})
+    with pytest.raises(ToolError, match=tea):
+        device.open("notes", f"note/{tea}")
+
+
+def test_a_guide_is_a_note_and_comes_with_its_tool(brain, device):
+    from sentientmilk_framework import guides
+
+    brain.client.declare_app("milk", name="Milk", toolkits=["lactea", "browser", "todo", "agents"], callbacks=True)
+
+    def system():
+        brain.provider.replies += ["hi"]
+        turn(brain, "milk", "hello")
+        return brain.provider.sent[-1]["messages"][0]["content"]
+    original = guides.original("browser")
+    assert original in system()
+    assert "Browser" in shown(brain, "notes", "folder/Guides")[1] and original in shown(brain, "notes", "guide/browser")[1]
+    brain.client.lactea_do("notes", "write_guide", {"guide": "browser", "text": "Mine: {be} careful."})
+    after = system()
+    assert "Mine: {be} careful." in after and original not in after
+    with pytest.raises(ToolError, match="user"):
+        device.do("notes", "write_guide", {"guide": "browser", "text": "hers"})
+    brain.client.lactea_do("notes", "restore_guide", {"guide": "browser"})
+    assert original in system()
+
+
+def test_every_guide_belongs_to_a_tool():
+    from sentientmilk_framework import guides
+    from sentientmilk_framework.toolkits import builtin
+
+    profile = {"super": "Claude", "guides": {name: f"<{name}>" for name in guides.names()}}
+    said = "\n".join(tool.guide_for(profile) for kit in builtin().values() for tool in kit.tools)
+    assert all(said.count(f"<{name}>") == 1 for name in guides.names())

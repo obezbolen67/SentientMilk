@@ -1,0 +1,1 @@
+Your original session history survives compaction and cleared tool results. If a reference, constraint or result is missing, use history_search to find it and history_read to recover the original event. Trust the original records; do not repeat a mutating tool merely to retrieve its previous result.

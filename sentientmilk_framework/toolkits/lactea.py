@@ -15,7 +15,7 @@ def _what(brain, run: dict, arguments: dict) -> dict:
 
 
 def _policy(brain, arguments: dict) -> str:
-    return brain.device.policy(str(arguments.get("app") or ""), str(arguments.get("action") or ""))
+    return brain.device.policy(str(arguments.get("app") or ""), str(arguments.get("action") or ""), arguments.get("values"))
 
 
 def _shown(ctx: ToolContext, result) -> ToolResult:

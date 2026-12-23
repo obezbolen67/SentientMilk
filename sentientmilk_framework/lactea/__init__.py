@@ -43,7 +43,10 @@ class Action:
     do: Callable
     # its values: {name: what it is, or a JSON schema}; a name ending in "?" may be left out
     values: Dict[str, Any] = field(default_factory=dict)
-    ask: bool = False  # the user is asked before she does it (rules may say otherwise: lactea_do(app.action))
+    # the user is asked before she does it (rules may say otherwise: lactea_do(app.action)): true, or a function
+    # (ctx, values) -> bool for what depends on what it does it to
+    ask: Any = False
+    users: bool = False  # only the user does it, in the window: she is not offered it, and is refused it
 
     def fields(self) -> Dict[str, dict]:
         return {name.rstrip("?"): {**(said if isinstance(said, dict) else {"type": "string", "description": said}),
@@ -72,6 +75,7 @@ class App:
     every: float = 0
     # what it wants to hear of on the device: {event: f(ctx, data)}
     hears: Dict[str, Callable] = field(default_factory=dict)
+    guide: str = ""  # how to use it, for her: comes with her tools, under its line; a note the user can change
     name: str = ""  # its plugin's: set as it loads
 
     def validate(self) -> None:
@@ -135,6 +139,14 @@ class AppContext:
     @property
     def brain(self):
         return self.device.brain
+
+    def say(self, to_her: str, to_the_user: str) -> str:
+        """The words for whoever reads the screen: she reads of herself as "you", the user reads of her."""
+        return to_her if self.by == HER else to_the_user
+
+    def whose(self, by: str) -> str:
+        """Whose something is, as the one who reads says it."""
+        return "yours" if by == self.by else "the user's" if by == USER else "hers"
 
     def notify(self, kind: str, title: str, text: str = "", place: str = "", thread: str = "") -> int:
         """Give a notification of one of the app's kinds: whether it reaches her now is the kind's toggle.

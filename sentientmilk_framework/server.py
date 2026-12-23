@@ -25,7 +25,9 @@ from . import mentions, rewind
 from .brain import Brain, validate_items, validate_name
 from .client import DISCOVERY_FILE, default_home
 from .exceptions import BrainError, classify
+from .lactea import USER, Screen
 from .loop import TERMINAL
+from .toolkits import ToolError, ToolResult
 from .tray import Tray
 
 logger = logging.getLogger(__name__)
@@ -241,6 +243,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, brain.artifacts.answer(rest[0], str(body.get("action") or ""), body.get("values"),
                                                    str(body.get("fingerprint") or ""), str(body.get("reason") or ""),
                                                    str(body.get("part") or "")))
+        elif head == "lactea":
+            return self._lactea_route(method, rest, body, query)
         elif head == "schedules":
             return self._schedule_route(method, rest, body, query)
         elif route == ["toolkits"] and method == "GET":
@@ -494,6 +498,38 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             return False
         return True
+
+    def _lactea_route(self, method: str, rest: list, body: dict, query: dict) -> bool:
+        """The user's side of her device: the window sees and does what she does with her tools."""
+        device = self.server.brain.device
+        if rest:
+            return False
+        try:
+            if method == "GET" and "app" not in query:
+                counts = [n["app"] for n in device.notifications()]
+                self._send(200, {"waiting": device.waiting(), "apps": [
+                    {"name": name, "title": app.title, "icon": app.icon, "about": app.about, "waiting": counts.count(name)}
+                    for name, app in device.apps().items()]})
+            elif method == "GET":
+                self._send(200, self._screen(query["app"], device.open(query["app"], query.get("place", ""), by=USER)))
+            elif method == "POST":
+                unknown = set(body) - {"app", "action", "values"}
+                if unknown:
+                    raise ValueError(f"Unknown fields: {sorted(unknown)}")
+                app = str(body.get("app", ""))
+                said = device.do(app, str(body.get("action", "")), body.get("values"), by=USER)
+                self._send(200, self._screen(app, said) if isinstance(said, Screen) else
+                           {"said": said.text, "images": said.images} if isinstance(said, ToolResult) else {"said": said})
+            else:
+                return False
+        except ToolError as exc:
+            self._fail(400, "lactea", str(exc))
+        return True
+
+    def _screen(self, app: str, screen: Screen) -> dict:
+        """``asks``: the actions the user is asked about before they are done."""
+        actions = self.server.brain.device._find(app).actions
+        return {"app": app, "title": screen.title, "blocks": screen.blocks, "asks": [a.name for a in actions if a.ask]}
 
     def _agent_route(self, method: str, rest: list, query: dict) -> bool:
         agents = self.server.brain.agents

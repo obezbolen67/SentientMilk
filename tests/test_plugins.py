@@ -9,7 +9,7 @@ import pytest
 from sentientmilk_framework.client import BrainError
 
 PLUGIN = {
-    "name": "notes", "version": "1.2.0", "description": "Notes kept in a folder.",
+    "name": "jotter", "version": "1.2.0", "description": "Notes kept in a folder.",
     "toolkits": ["tools.py"],
     "settings": {"token": {"label": "Token", "secret": True, "env": ["NOTES_TOKEN"], "help": "Any word."},
                  "folder": {"label": "Folder", "default": "D:/notes"}},
@@ -22,10 +22,10 @@ from . import helpers
 @tool(readonly=True)
 def notes_token(ctx):
     """The token the plugin got."""
-    return helpers.show(ctx.brain.plugins.settings("notes"))
+    return helpers.show(ctx.brain.plugins.settings("jotter"))
 
 
-TOOLKIT = Toolkit("notes", "Notes kept in a folder.", [notes_token])
+TOOLKIT = Toolkit("jotter", "Notes kept in a folder.", [notes_token])
 '''
 HELPERS = '''
 def show(settings):
@@ -55,22 +55,22 @@ def test_github_is_built_in_and_offered_to_every_app(brain):
 
 
 def test_a_plugin_folder_brings_its_tools_and_settings(brain, monkeypatch):
-    make_plugin(brain.home / "plugins" / "notes")
+    make_plugin(brain.home / "plugins" / "jotter")
     monkeypatch.setenv("NOTES_TOKEN", "from-env")
     brain.brain.plugins.load()
-    notes = by_name(brain.client, "notes")
-    assert notes["version"] == "1.2.0" and notes["enabled"] and notes["toolkits"] == ["notes"]
+    notes = by_name(brain.client, "jotter")
+    assert notes["version"] == "1.2.0" and notes["enabled"] and notes["toolkits"] == ["jotter"]
     assert notes["settings"]["token"] == {"label": "Token", "secret": True, "help": "Any word.", "set": True}
     assert notes["settings"]["folder"]["value"] == "D:/notes"
-    assert "notes" in brain.client.toolkits("milk")["enabled"]
-    kit = brain.brain.plugins.toolkits()["notes"]
+    assert "jotter" in brain.client.toolkits("milk")["enabled"]
+    kit = brain.brain.plugins.toolkits()["jotter"]
     assert kit.tools[0].func(_ctx(brain)) == "token=from-env folder=D:/notes"
-    updated = brain.client.update_plugin("notes", settings={"token": "s3cret", "folder": "E:/n"})
+    updated = brain.client.update_plugin("jotter", settings={"token": "s3cret", "folder": "E:/n"})
     assert updated["settings"]["token"]["set"] and "s3cret" not in json.dumps(brain.client.plugins())
-    brain.client.update_plugin("notes", settings={"token": "<set>"})  # read back hidden, sent again: kept
+    brain.client.update_plugin("jotter", settings={"token": "<set>"})  # read back hidden, sent again: kept
     assert kit.tools[0].func(_ctx(brain)) == "token=s3cret folder=E:/n"
-    brain.client.update_plugin("notes", enabled=False)
-    assert "notes" not in brain.client.toolkits()["toolkits"] and not by_name(brain.client, "notes")["enabled"]
+    brain.client.update_plugin("jotter", enabled=False)
+    assert "jotter" not in brain.client.toolkits()["toolkits"] and not by_name(brain.client, "jotter")["enabled"]
 
 
 def _ctx(brain):
@@ -83,7 +83,7 @@ def test_a_broken_plugin_is_listed_with_its_error_and_the_brain_goes_on(brain):
     make_plugin(brain.home / "plugins" / "broken", {**PLUGIN, "name": "broken"}, tools="def oops(:\n")
     make_plugin(brain.home / "plugins" / "nameless", {"version": "1"})
     make_plugin(brain.home / "plugins" / "taken", {**PLUGIN, "name": "taken"},
-                tools=TOOLS.replace('Toolkit("notes"', 'Toolkit("files"'))
+                tools=TOOLS.replace('Toolkit("jotter"', 'Toolkit("files"'))
     brain.brain.plugins.load()
     assert "SyntaxError" in by_name(brain.client, "broken")["error"]
     assert "name" in by_name(brain.client, "nameless")["error"]
@@ -104,11 +104,11 @@ def test_single_file_toolkits_load_as_plugins(brain):
 def test_plugins_install_from_a_folder_or_git_and_remove(brain, tmp_path):
     source = make_plugin(tmp_path / "source" / "anything")
     installed = brain.client.install_plugin(str(source))
-    assert installed["name"] == "notes" and installed["enabled"] and (brain.home / "plugins" / "notes").is_dir()
+    assert installed["name"] == "jotter" and installed["enabled"] and (brain.home / "plugins" / "jotter").is_dir()
     with pytest.raises(BrainError, match="already installed"):
         brain.client.install_plugin(str(source))
-    brain.client.remove_plugin("notes")
-    assert not (brain.home / "plugins" / "notes").exists() and "notes" not in brain.client.toolkits()["toolkits"]
+    brain.client.remove_plugin("jotter")
+    assert not (brain.home / "plugins" / "jotter").exists() and "jotter" not in brain.client.toolkits()["toolkits"]
     with pytest.raises(BrainError, match="built in"):
         brain.client.remove_plugin("github")
     if shutil.which("git"):
@@ -117,23 +117,23 @@ def test_plugins_install_from_a_folder_or_git_and_remove(brain, tmp_path):
         subprocess.run(["git", "-C", str(source), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
                        check=True)
         cloned = brain.client.install_plugin(source.as_uri())  # a git URL
-        assert cloned["name"] == "notes" and not (brain.home / "plugins" / "notes" / ".git").exists()
+        assert cloned["name"] == "jotter" and not (brain.home / "plugins" / "jotter" / ".git").exists()
 
 
 def test_a_plugins_mcp_servers_take_its_settings(brain):
     manifest = {**PLUGIN, "toolkits": [],
-                "mcp": {"servers": {"notes": {"command": "notes-server", "env": {"TOKEN": "${token}",
+                "mcp": {"servers": {"jotter": {"command": "notes-server", "env": {"TOKEN": "${token}",
                                                                                   "HOME_DIR": "${HOME}"}},
                                     "search": {"url": "https://notes.invalid/mcp",
                                                "headers": {"Authorization": "Bearer ${token}"}}}}}
-    make_plugin(brain.home / "plugins" / "notes", manifest)
+    make_plugin(brain.home / "plugins" / "jotter", manifest)
     brain.brain.plugins.load()
-    brain.client.update_plugin("notes", settings={"token": "t0k"}, trusted=True)  # servers run once trusted
+    brain.client.update_plugin("jotter", settings={"token": "t0k"}, trusted=True)  # servers run once trusted
     servers = brain.brain.plugins.mcp_servers()
-    assert servers["notes"]["env"] == {"TOKEN": "t0k", "HOME_DIR": "${HOME}"}  # the environment fills the rest
-    assert servers["notes-search"]["headers"] == {"Authorization": "Bearer t0k"}
-    assert {"mcp:notes", "mcp:notes-search"} <= set(brain.client.toolkits()["toolkits"])
-    assert set(brain.client.toolkits()["mcp"]) >= {"notes", "notes-search"}
+    assert servers["jotter"]["env"] == {"TOKEN": "t0k", "HOME_DIR": "${HOME}"}  # the environment fills the rest
+    assert servers["jotter-search"]["headers"] == {"Authorization": "Bearer t0k"}
+    assert {"mcp:jotter", "mcp:jotter-search"} <= set(brain.client.toolkits()["toolkits"])
+    assert set(brain.client.toolkits()["mcp"]) >= {"jotter", "jotter-search"}
 
 
 def test_the_command_line_lists_sets_and_switches_plugins(brain, capsys, monkeypatch):

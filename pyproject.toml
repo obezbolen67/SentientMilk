@@ -30,7 +30,7 @@ sentientmilk = "sentientmilk_framework.cli:main"
 include = ["sentientmilk_framework*"]
 
 [tool.setuptools.package-data]
-sentientmilk_framework = ["eval_tasks/*.json", "eval_tasks/*/*", "assets/*.ico", "assets/skills/*/*", "plugins/*/plugin.json",
+sentientmilk_framework = ["eval_tasks/*.json", "eval_tasks/*/*", "assets/*.ico", "assets/skills/*/*", "plugins/*/plugin.json", "guides/*.md",
                           "browser_page.js", "extension/*", "extension/icons/*"]
 
 [tool.pytest.ini_options]

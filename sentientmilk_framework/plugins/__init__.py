@@ -354,7 +354,8 @@ class Plugins:
                            "trusted": self.trusted(plugin.name), "source": state.get(plugin.name, {}).get("source", ""),
                            "toolkits": list(plugin.toolkits), "tools": sum(len(k.tools) for k in plugin.toolkits.values()),
                            "mcp": sorted(plugin.servers), "settings": settings,
-                           "app": plugin.app.title if plugin.app else ""})
+                           "app": plugin.app.title if plugin.app else
+                           plugin.name if plugin.manifest.get("lactea") else ""})  # one that did not load is an app too
         return listed
 
     def info(self, name: str) -> dict:

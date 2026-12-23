@@ -1,5 +1,6 @@
 """Todo: the model's own plan for multi-step work, rewritten whole each time (recitation)."""
 
+from .. import guides
 from . import ToolContext, ToolError, Toolkit, tool
 
 STATUSES = {"pending": " ", "doing": ">", "done": "x"}
@@ -24,7 +25,7 @@ def render(items: list) -> str:
 
 
 @tool(policy="auto", args={"items": ITEMS},
-      guide="For work with three or more steps, keep a todo list with todo_write and keep it current.")
+      guide=guides.of("todo"))
 def todo_write(ctx: ToolContext, items: list):
     """Keep a todo list for work with three or more steps: write it before you start, then send the whole
     updated list each time an item starts (doing) or ends (done). Keep at most one item doing. The list

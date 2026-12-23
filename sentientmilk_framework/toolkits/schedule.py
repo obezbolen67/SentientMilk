@@ -3,18 +3,9 @@ conversation of its own; a reminder is a schedule whose instructions say what to
 
 from datetime import datetime
 
+from .. import guides
 from ..scheduler import calendar_zone
 from . import ToolContext, ToolError, Toolkit, cap, tool
-
-GUIDE = ("A schedule runs you later with its instructions, in a conversation of its own: once (an ISO time, or "
-         "'in 20m') or repeating ('every 2h', or cron for clock times). A reminder is one of them, its instructions "
-         'saying what to tell the user ("Tell the user it is time to water the plants."). Before creating one, know: '
-         'once or repeating, which days, the exact clock time, and what to do. "Every morning" means daily but '
-         'gives no time: ask for it; never invent one. A clock time alone means once, not daily. Use the local '
-         'timezone in the message context unless the user names another. For daily or weekday times use cron, not '
-         'every 1d (a fixed 24 hours). The instructions must stand alone: that run does not see this conversation. '
-         'If it cannot run on time (the app is closed), it waits, and missed runs of a repeating one come as one. '
-         'Change one with schedule_update rather than making another, and tell the user when it runs next.')
 
 
 def _every(seconds: int) -> str:
@@ -44,7 +35,7 @@ def describe(schedule: dict) -> str:
             f"{schedule['execution_session']}. Instructions: {schedule['payload']['text']}")
 
 
-@tool(policy="ask", only_in=("turn", "task", "agent"), guide=GUIDE, args={
+@tool(policy="ask", only_in=("turn", "task", "agent"), guide=guides.of("schedule"), args={
     "when": "Once: an ISO local time ('2026-11-06T17:00') or 'in 20m' / 'in 2h' / 'in 1d'. Repeating: 'every 30m' "
             "/ 'every 2h', or a 5-field cron expression for clock times ('0 9 * * 1-5' = weekdays at 9:00). Times "
             "are the user's local time.",

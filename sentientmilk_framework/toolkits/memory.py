@@ -4,13 +4,8 @@ outlasts compaction, a return to a message puts it back as it was then, and it e
 agents and tasks working for the session follow it; only the session's own turns change it.
 """
 
+from .. import guides
 from . import ToolContext, ToolError, Toolkit, tool
-
-GUIDE = ("When the user tells you how to work in this chat (what to do or avoid, what to use, how to answer), or "
-         "you settle something you must keep to here, save it with memory_save right away: it stays in THIS "
-         "SESSION'S MEMORY through compaction, where the conversation alone may not. It holds in this chat only, also "
-         "what the user wants everywhere: then tell them so, and that what goes for every chat belongs in your "
-         "persona, which they set in SentientMilk's panel under Apps.")
 
 
 def _need(**values):
@@ -30,7 +25,7 @@ def is_session_call(event: dict) -> bool:
     return event.get("name") in ("memory_save", "memory_forget")
 
 
-@tool(policy="auto", guide=GUIDE, only_in=("turn",), args={
+@tool(policy="auto", guide=guides.of("memory"), only_in=("turn",), args={
     "key": "A short name for it, such as reply_language, no_push or staging_server.",
     "value": "The instruction or the fact as it stands now, in a sentence or two."})
 def memory_save(ctx: ToolContext, key: str, value: str):

@@ -63,7 +63,7 @@ def test_agent_plugin_and_file_cards(brain, tmp_path):
     assert "· off ·" in mentions.card(brain.brain, "cli", "main", "plugin", "github").splitlines()[0]
     make_plugin(tmp_path / "notes")
     brain.brain.install_plugin(str(tmp_path / "notes"), trusted=False)
-    assert "untrusted" in mentions.card(brain.brain, "cli", "main", "plugin", "notes").splitlines()[0]
+    assert "untrusted" in mentions.card(brain.brain, "cli", "main", "plugin", "jotter").splitlines()[0]
 
     text = brain.work / "groceries.txt"
     text.write_text("\n".join(f"item {n}" for n in range(1, 61)), encoding="utf-8")

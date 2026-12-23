@@ -1,29 +1,15 @@
 """Agents: copies of you that each work on one part of a job in the background (sentientmilk_framework/agents.py)."""
 
+from .. import guides
 from . import ToolContext, Toolkit, tool
 
 WORKERS = ("turn", "task")  # the lead's tools: agents get none of these, no agents of agents
-GUIDE = ("When a job splits into parts that can go on their own, or would fill your context, give the parts to "
-         "agents and put their reports together. An agent exists only once you start it, for one job, and knows "
-         "only what you write in the task: ordinary ones are copies of you, with all your tools. Say plainly in "
-         "the task what the job is. Answer their questions and send them more with agent_message, and stop the "
-         "ones you need no more. Do small things yourself. Agents never use the computer (the screen, mouse and "
-         "keyboard): that part is yours, and when one asks you for it, do it and answer.\n"
-         "Tell the user what an agent reported in its own terms: what it says it did, checked and found, and "
-         "nothing it did not say. When one stops, fails or says no, give its reason as it put it and let the user "
-         "decide what next; don't reword the task to get past it.")
-SUPER = ("Super agents: {label}, a stronger model (Claude, not a copy of you), through Claude Code: agent_start "
-         "with super_agent=true. Code is theirs: when a request needs code written, changed, fixed or reviewed "
-         "(even a small script), start one instead of writing it yourself. The same for problems that need deep, "
-         "careful thinking: a hard bug, a design, a tricky analysis or proof. Put the whole job in the task: what "
-         "to make, where, and how to check it. It works in your folders with its own tools and your MCP servers' "
-         "tools (code in an app the user connected is its too, and it can check it there), the user approves its "
-         "changes, and it reports like any agent. The user turned them on in SentientMilk (Provider > Super model).")
 
 
 def guide(profile: dict) -> str:
     """How to use agents; with super agents while one can start (superagent.py), as the brain is now."""
-    return GUIDE + ("\n" + SUPER.format(label=profile["super"]) if profile.get("super") else "")
+    return guides.text("agents", profile) + (
+        "\n" + guides.text("super-agents", profile, label=profile["super"]) if profile.get("super") else "")
 
 
 @tool(policy="auto", only_in=WORKERS, guide=guide, args={
