@@ -1,6 +1,6 @@
 # Lactea: design
 
-Date: 2026-12-23. Status: **waiting for the user's approval**. Nothing is built yet.
+Date: 2026-12-23. Status: **being built**, the user's go-ahead 2026-12-23.
 Covers SentientMilk (the device itself) and MilkChan (the window that shows it).
 
 "My call" marks a choice nobody asked for, which can be changed.
@@ -142,6 +142,9 @@ she does. The window knows kinds of blocks, never apps, so an app she writes has
 7. Live checks with her real model, in a throwaway home: "remind me" still takes one call; her tool use is no worse
    with the guides as notes; an important notification reaches her and another waits;
    she finds an earlier picture in the Gallery; she writes a small app and it works.
+8. A thorough pass over all of it at the end (the user's request): every action of every app by her and by the user in the
+   window, both states of Important in all three situations, restarts in the middle, broken and hanging apps, the move of
+   a copy of the user's data, every screen rendered and looked at, both full test suites, and the installed build started.
 
 The database gets new tables, so the user's data moves to the new format once, with a backup made first.
 
