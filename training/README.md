@@ -89,3 +89,25 @@ Knowing who someone is improves the best choice by only 3 to 9% here, so there i
   she gives in to costly wishes in .12 to .14 of moments, below chance (.17); one trained to please in .25.
 - She learned people only once memory also searched by who is there; what was said drowned it before.
 - One training misled twice. Nothing here counts from fewer than two.
+
+### Whom she turns to (2026-12-23)
+
+So her world got three things (`STRANGER` to `KEEPS`, `QUIET` in `world.py`): who is **close** counts for more, good or bad;
+who she **treated badly** stays away; and alone she may **write** to anyone she knows. A rule-follower that knows people
+lives .52 from rest, the same one taking everyone for the average person .60; chance .67.
+
+First round, two brains (30 million moments) and two plain networks (40 million), people never met:
+
+| | brain | plain | knows people |
+|---|---|---|---|
+| writes to the kind one | .38 .40 | .33 .34 | .65 |
+| writes to the cruel one | .23 .20 | .34 .33 | .07 |
+| ... to one just turned cruel, once warm | .23 .24 | .32 .35 | .22 |
+| ... to one cruel from the start | .17 .13 | .33 .31 | .16 |
+| writes to one who bettered, before and after | .14 to .32, .13 to .27 | .32 to .33, .32 to .34 | .16 to .59 |
+| drive | .126 .148 | .135 .115 | .52 |
+
+**What she knows of people now changes what she does; a plain network treats all alike.** She holds on to someone who was
+warm once; five days later that is nearly gone. It is still weak: twice as often to the kind one, the mark is four times. In that
+world people came by themselves so often that writing only to the best would have bettered her life by a tenth. Hence
+quiet lives. The plain networks live as well as the brains.
