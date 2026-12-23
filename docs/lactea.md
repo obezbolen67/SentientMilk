@@ -42,6 +42,10 @@ Two tools, whatever is installed:
 Her tool overview lists each app with its actions and their values, written from what the apps declare:
 `calendar: add(when, title, note?, repeat?), move(entry, when), ...`. So "remind me at five" stays one call, as today.
 
+**Text for her, pictures for the user.** Everything she gets from Lactea is short text or a tool's answer: no screenshot of
+it, nothing to look at or click through. The window is the user's view of the same data. She gets a picture only when
+the picture is the thing itself, such as one she opens in the Gallery.
+
 ## 4. Apps
 
 An app is a plugin folder whose `plugin.json` names it: `"lactea": "app.py"`. Installing, trusting, settings and
@@ -55,15 +59,22 @@ An app declares, as data:
 - its **screens**: blocks from a fixed set of kinds. She reads them as text, the window draws them. Most kinds are the
   cards the chat draws already; new ones are rows that open something, fields to fill, toggles, buttons and a month;
 - its **kinds of notification** (section 5);
-- optionally a **check** that runs every so often in the background.
+- optionally a **check** that runs every so often in the background (below);
+- optionally what it **listens to** on the device, such as "she received a picture".
 
 Each app gets its own storage, which other apps cannot see.
+
+**The background job.** The device has one job that ticks and runs each app's check when it is due, as often as the app
+asked. It is plain code: it never starts the model, and she is not told that it ran. It goes on while MilkChan is closed,
+as SentientMilk does. A check that fails or hangs does not hold up the others; Settings shows the user which one and why.
+Only a check that calls `notify(...)` can lead to anything she hears of.
 
 | App | What it does |
 |---|---|
 | **Calendar** | Entries, once or repeating, each with a title and her own note. Day and month view. |
 | **Notes** | New, edit, delete, search, pin, folders. The user and she share them; each note says who wrote it. |
 | **Keys** | Logins. See below. |
+| **Gallery** | Links to every picture she received. See below. |
 | **Settings** | Notifications (every app, its kinds, the Important toggle) and Apps (on or off, trust, the app's own settings, remove). |
 
 **Calendar replaces the schedule tools.** The scheduler underneath stays, so existing schedules simply appear there. An
@@ -77,6 +88,17 @@ to restore the original (my call: she could otherwise break her own tools); besi
 **Keys (my call, accepted).** Encrypted with the Windows account. She sees names and sites, never the password. In the
 browser she fills one by name, and only on the site it belongs to. For a new account she can have one made, so
 no password has to appear in a chat.
+
+**Gallery.** Every picture she receives in a session gets a link there by itself: from the user, a tool, the screen, a web
+page. All of them already pass through two places in SentientMilk (a message's input and a tool's pictures), so nothing has
+to be added per source.
+- A link leads to the file when the picture came from one, otherwise to the chat's record, which keeps it already. No
+  copy is made, so deleting a chat deletes its pictures too.
+- She sees rows of text: when, from where, which chat, the link. Opening one shows her the picture. The user sees thumbnails.
+- The same picture seen again is one row. Rows are grouped by chat and source, so forty looks at the screen are one row
+  that opens (my call).
+- Its background check follows the links. If the file is gone but the chat still has the picture, the link moves to the
+  chat; if both are gone, the row goes (my call).
 
 ## 5. Notifications
 
@@ -115,10 +137,11 @@ she does. The window knows kinds of blocks, never apps, so an app she writes has
 
 ## 7. Order, and how it is checked
 
-1. The device: apps, storage, notifications, Settings.
-2. Notes with the guides. 3. Calendar in place of the schedule tools. 4. Keys. 5. The window.
-6. Live checks with her real model, in a throwaway home: "remind me" still takes one call; her tool use is no worse
-   with the guides as notes; an important notification reaches her and another waits; she writes a small app and it works.
+1. The device: apps, storage, notifications, the background job, Settings.
+2. Notes with the guides. 3. Calendar in place of the schedule tools. 4. Keys. 5. Gallery. 6. The window.
+7. Live checks with her real model, in a throwaway home: "remind me" still takes one call; her tool use is no worse
+   with the guides as notes; an important notification reaches her and another waits;
+   she finds an earlier picture in the Gallery; she writes a small app and it works.
 
 The database gets new tables, so the user's data moves to the new format once, with a backup made first.
 
