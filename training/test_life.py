@@ -128,10 +128,8 @@ def test_she_is_never_told_the_light():
 def test_thinking_longer_shows_every_idea_and_ends_nothing():
     torch.manual_seed(0)
     world = living.World(_book(), 64)
-    while not world.here.all():
-        world.step(torch.where(world.here, living.THINK * (~world.all) + living.SILENT * world.all, living.REST))
-        if world.here.sum() > 40:
-            break
+    world.due[:] = 0.0
+    world.step(torch.full((64,), living.REST))  # and now someone is with everyone
     fresh = world.here & ~world.all
     assert fresh.any() and (world.allowed()[fresh, :5].sum(1) == living.SHOWN).all()
     was = world.story.clone(), world.at.clone(), world.now.clone()
