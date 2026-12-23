@@ -130,19 +130,23 @@ class World:
         return (torch.log(chances + 1e-20) - torch.log(-torch.log(luck))).argmax(-1)
 
     def _character(self):
-        some, n = self._middle, len(NEEDS)
         if isinstance(self.character, dict):
-            return self._wanting({k: v.expand(self.lives, -1).clone() for k, v in some.items()})
-        drawn = {"rest": some["rest"] + 0.4 * (self._rand(self.lives, n) - 0.5) * (1.0 - self._has_energy),
-                 "weight": some["weight"] * (0.4 + 1.2 * self._rand(self.lives, n)),
-                 "drain": some["drain"] * (0.6 + 0.8 * self._rand(self.lives, n)),
-                 "chart": some["chart"] * torch.exp(0.4 * self._bell(self.lives, len(CHEMICALS)))}
+            return self._wanting({k: v.expand(self.lives, -1).clone() for k, v in self._middle.items()})
+        drawn = self._drawn()
         each = self.lives // len(self.character or (None,))
         for i, one in enumerate(self.character or ()):
             if one is not None:
                 for k, v in {**MIDDLE, **one}.items():
                     drawn[k][i * each:(i + 1) * each] = torch.tensor(v, device=self.device)
         return self._wanting(drawn)
+
+    def _drawn(self):
+        """A temperament for every life."""
+        some, n = self._middle, len(NEEDS)
+        return {"rest": some["rest"] + 0.4 * (self._rand(self.lives, n) - 0.5) * (1.0 - self._has_energy),
+                "weight": some["weight"] * (0.4 + 1.2 * self._rand(self.lives, n)),
+                "drain": some["drain"] * (0.6 + 0.8 * self._rand(self.lives, n)),
+                "chart": some["chart"] * torch.exp(0.4 * self._bell(self.lives, len(CHEMICALS)))}
 
     def _wanting(self, character):
         """What matters to her, by her chemistry."""

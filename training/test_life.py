@@ -380,8 +380,8 @@ def test_what_people_bring_up_depends_on_who_they_are():
 
 def test_who_speaks_is_as_loud_as_what_is_said():
     world = living.World(_book(), 200, seed=1, days=999)
-    for _ in range(6):
-        world.step(torch.where(world.here, living.SILENT, living.REST))
+    world.due[:] = 0.0  # someone comes to everyone
+    world.step(torch.where(world.here, living.SILENT, living.REST))
     seen, who = world.obs()[world.here], living.SENSED["who"]
     words = seen[:, living.PLAIN:living.PLAIN + 8]
     assert 0.5 < seen[:, who].norm(dim=1).mean() / words.norm(dim=1).mean() < 2.0
@@ -495,6 +495,33 @@ def test_to_whom_she_could_write_reaches_only_her_memory():
     with torch.no_grad():
         out = net(net.start(8, "cpu"), world.obs(), torch.zeros(8), torch.full((8,), 0.25), torch.ones(8).bool(), *world.given())[1]
     assert torch.allclose(out.worths[:, :, living.WRITE:], out.worths[:, :, living.WRITE:living.WRITE + 1].expand(-1, -1, living.OTHERS), atol=1e-6)
+
+
+def test_people_change_but_grow_no_colder_on_the_whole():
+    world = living.World(_book(people=8), 600, seed=4, days=999)
+    first = world.numbers[..., 0].clone()
+    for _ in range(80):
+        world._night(torch.ones(600).bool())
+    now = world.numbers[..., 0]
+    assert abs(now.mean() - first.mean()) < 0.08 and ((now > 0) != (first > 0)).float().mean() > 0.3
+
+
+def test_right_after_a_quarrel_nobody_is_as_warm():
+    friend = torch.tensor([1.0, 0.8, 0.1, 0.9, 0.9, 0.5, 0.5, 0.5])
+    calm, cross = (living.weights(friend, torch.tensor(0.0), torch.tensor(x)) for x in (0.0, 0.5))
+    warm, hostile = (shelf.KINDS.index(k) for k in ("warm", "hostile"))
+    assert cross[warm] < 0.5 * calm[warm] and cross[hostile] > calm[hostile]
+
+
+def test_temperaments_differ_in_what_matters_and_how_soon_it_is_wanted_again():
+    world = living.World(_book(), 400, seed=2, days=999)
+    assert torch.allclose(world.weight.sum(1), torch.tensor(sum(living.toy.MIDDLE["weight"])))  # nobody feels more in all
+    for each in (world.weight / world.weight.mean(0), world.drain[:, :3] / world.drain[:, :3].mean(0)):
+        assert (each.amax(0) / each.amin(0)).min() > 6.0
+    middle = living.World(_book(), 2, character={})
+    assert torch.allclose(middle.weight[0], torch.tensor(living.toy.MIDDLE["weight"]))
+    eager = living.World(_book(), 2, character={"chart": (1.6, 1.0, 1.0, 1.0, 1.0)})  # much dopamine
+    assert eager.drain[0, 1] > 1.5 * middle.drain[0, 1] and eager.weight[0, 1] > 1.5 * middle.weight[0, 1]
 
 
 def test_in_some_lives_people_seldom_come():

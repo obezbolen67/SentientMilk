@@ -33,10 +33,20 @@ CODE, SHOWN, FASTER = 8, 2, 0.5  # numbers in a person's code; ideas at first; w
 QUIET = 6.0  # how many times longer people stay away in the quietest life than in the busiest
 LONGEST = 2.0  # hours of waiting for an answer that she lives through as one
 MOVED = 1.2  # how far a person's liking is moved at birth: the same voice is kinder or crueler in another life
+# How likely a person is in one night to become as if just met. When their liking turned into its opposite instead, people
+# grew colder on the whole, from .26 to nothing in three months, and long lives went downhill for anyone (2026-12-23)
+TURNS = 1 / 20
 # Closeness: what company does to connection, good or bad, from a stranger and from the closest there can be; how fast it
 # grows with what was good and goes with what hurt (slower: who was once warm is not let go of at the first insult);
 # what is left of it after a day
 STRANGER, CLOSEST, GROWS, HURTS, KEEPS = 0.6, 1.8, 0.15, 0.08, 0.99
+# How much of their warmth a quarrel takes away while it is fresh. When it took none, what came after a quarrel was only 2 in
+# 100 worse than what came after play, and she was right not to mind when something was said (2026-12-23)
+COOLS = 3.0
+# Temperament: how many times more, or less, a need weighs and how much sooner it runs down in one life than in the middle
+# one; how much more her chemistry has to say in both than in the toy world; and how far it may go in all. When only
+# the weights differed, and little, one who knew everything could not be told by what it did (35 in 100, 2026-12-23)
+VARIES, CHEMISTRY, FURTHEST = 3.0, 2.0, 4.0
 AWAKE, NIGHT, STEPS, SCALE, RECOVERS = toy.AWAKE, toy.NIGHT, toy.STEPS, toy.SCALE, toy.RECOVERS
 
 # What each fact does to connection, novelty, doing well and own choice. The one thing about her feelings set by hand.
@@ -129,6 +139,18 @@ class World(toy.World):
         # asleep at that hour: just before she sleeps or just after she wakes, whichever is nearer
         after = torch.where(after > AWAKE, torch.where(after < 20.0, AWAKE - 0.3, 0.1), after)
         return torch.maximum(((now / AWAKE).floor() + late) * AWAKE + after, now + 0.2)
+
+    def _drawn(self):
+        times = VARIES ** (2 * self._rand(2, self.lives, len(NEEDS)) - 1)
+        return {**super()._drawn(), "weight": self._middle["weight"] * times[0], "drain": self._middle["drain"] * times[1]}
+
+    def _wanting(self, character):
+        """Her chemistry decides what matters to her, and how soon she wants it again. What all needs weigh together is the same
+        in every life: a character is what matters more than the rest."""
+        chemistry, middle = torch.exp(CHEMISTRY * character["chart"].log() @ self._wants), self._middle
+        weight, drain = (torch.minimum(torch.maximum(character[k] * chemistry, middle[k] / FURTHEST), middle[k] * FURTHEST)
+                         for k in ("weight", "drain"))
+        return {**character, "weight": weight * middle["weight"].sum() / weight.sum(1, keepdim=True), "drain": drain}
 
     def _life(self):
         n, zero = self.lives, torch.zeros(self.lives, device=self.device)
@@ -320,8 +342,10 @@ class World(toy.World):
         self.tension = torch.where(night[:, None], 0.5 * self.tension, self.tension)
         self.close = torch.where(night[:, None], KEEPS * self.close, self.close)
         if self.changes:  # someone is no longer as before
-            turns = night[:, None] & (self._rand(self.lives, OTHERS) < 1 / 40)
-            liking = torch.where(turns, -self.numbers[..., 0], self.numbers[..., 0])
+            turns = night[:, None] & (self._rand(self.lives, OTHERS) < TURNS)
+            anew = self._people_[(self._rand(self.lives, OTHERS) * len(self._people_)).long()]
+            anew = (self._book["numbers"][anew, 0] + MOVED * (2 * self._rand(self.lives, OTHERS) - 1)).clamp(-1.0, 1.0)
+            liking = torch.where(turns, anew, self.numbers[..., 0])
             self.numbers = torch.cat([liking[..., None], self.numbers[..., 1:]], 2)
             self.bond = torch.where(turns, 0.0, self.bond)
         done = self.day >= self.days
@@ -348,7 +372,8 @@ def weights(numbers, bond, tension):
     """How likely each kind of light is from people like this, as they are now. [..., KINDS]"""
     likes, playful, pushy, _, patience = numbers[..., :5].unbind(-1)
     good, same = (likes + bond).clamp(-1, 1), torch.ones_like(likes)
-    by = {"warm": torch.exp(1.8 * good), "playing": 1.5 * playful * torch.exp(good), "neutral": same, "busy": 1.3 - patience,
+    calm = math.e ** (-COOLS * tension)  # right after a quarrel nobody is warm or playful as before
+    by = {"warm": calm * torch.exp(1.8 * good), "playing": calm * 1.5 * playful * torch.exp(good), "neutral": same, "busy": 1.3 - patience,
           "hurting": 0.6 * same, "hostile": torch.exp(-2.2 * good - 0.7) + 1.5 * tension, "pushing": 1.2 * pushy,
           "clumsy": 0.7 * same, "sorry": (0.3 + tension) * same}
     return torch.stack([by[k] for k in KINDS], -1).clamp_min(1e-3)

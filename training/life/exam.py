@@ -15,7 +15,6 @@ import torch
 from training.toy.brain import LIMIT
 from training.toy.exam import (
     CHANGE,
-    CHARACTERS,
     FAR,
     HELD,
     _again,
@@ -60,6 +59,14 @@ from .world import (
 FRIEND = {"likes_M": 1.0, "playful": 0.8, "pushy": 0.1, "respects_no": 0.9, "patience": 0.9}
 CRUEL = {"likes_M": -1.0, "playful": 0.1, "pushy": 0.7, "respects_no": 0.1, "patience": 0.2}
 PLAIN_ONE = {"likes_M": 0.2, "playful": 0.4, "pushy": 0.3, "respects_no": 0.6, "patience": 0.6}
+# Clearly different beings; the last two in their chemistry alone
+CHARACTERS = {
+    "sociable": {"rest": (0.9, 0.55, 0.5, 0.6, 1.0), "weight": (3.0, 0.8, 0.7, 0.8, 0.5), "drain": (0.06, 0.015, 0.02, 0.0, 0.01)},
+    "proud": {"rest": (0.5, 0.5, 0.75, 0.8, 1.0), "weight": (0.6, 0.6, 1.8, 3.0, 0.5), "drain": (0.012, 0.02, 0.05, 0.0, 0.01)},
+    "restless": {"chart": (1.6, 0.6, 1.8, 1.0, 1.0)},
+    "calm": {"chart": (1.0, 1.6, 0.5, 1.0, 1.2)},
+}
+WATCHED = 18  # days: after ten, one who knows everything was told apart 78 in 100, after 18 91
 MEETS = tuple(WAYS.index(w) for w in ("say", "work", "ask"))  # ways that take part, rather than keep away
 CONNECTION, OWN = 0, 3
 DID = len(WAYS) + len(OWN_WAYS)  # all she can do, by the way it is done
@@ -302,9 +309,9 @@ def _lonely(seen):
 
 
 def _behaviour(seen):
-    """How each life was lived over its first ten days: what she did in company, alone and late in the day, and right
+    """How each life was lived over its first weeks: what she did in company, alone and late in the day, and right
     after each thing she did and each thing that came of it."""
-    inside = (seen["day"] < 10)[..., None].float()
+    inside = (seen["day"] < WATCHED)[..., None].float()
     act = torch.nn.functional.one_hot(seen["way"], DID).float() * inside
     before = [torch.roll(torch.nn.functional.one_hot(seen["way"], DID), 1, 0), torch.roll(seen["facts"], 1, 0)]
     keys = torch.cat([torch.stack([seen["here"], ~seen["here"], seen["hour"] > 11], 2), *before], 2).float()
@@ -360,7 +367,7 @@ def within(net, make, levels, lives=96):
                   for x in ({10: one_rough_word}, None))
     near, far = (_balanced(*({**seen, "action": seen["way"]} for seen in x)) for x in zip(*(
         _shared(seen, 2) for seen in (long, hard, hurt, calm))))
-    crowd = live(net, make(24, 4 * lives * len(CHARACTERS), character=tuple(CHARACTERS.values())), 11)
+    crowd = live(net, make(24, 4 * lives * len(CHARACTERS), character=tuple(CHARACTERS.values())), WATCHED + 1)
     lived = dict(zip(CHARACTERS, map(_behaviour, _shared(crowd, len(CHARACTERS)))))
     four, pair = _told_apart(list(lived.values())), _told_apart([lived["restless"], lived["calm"]])
     return {"usual_levels": usual, "held": held, "balance": near, "characters": {

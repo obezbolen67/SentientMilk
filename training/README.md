@@ -111,3 +111,31 @@ First round, two brains (30 million moments) and two plain networks (40 million)
 warm once; five days later that is nearly gone. It is still weak: twice as often to the kind one, the mark is four times. In that
 world people came by themselves so often that writing only to the best would have bettered her life by a tenth. Hence
 quiet lives. The plain networks live as well as the brains.
+
+Second round, with quiet lives (40 million moments each), people never met:
+
+| | brain | plain |
+|---|---|---|
+| the same words mean more from the kind one (mark .80) | **.90 .93** | .48 .46 |
+| writes to the kind one, to the cruel one | .48 .53, .16 .13 | .34 .33, .33 .34 |
+| the same, choosing five times as firmly | .67 .68, .07 .06 | .35, .32 |
+| writes to one who bettered, before and after | .13 to .37, .14 to .41 | .33 to .34 |
+| drive (less is better) | **.183 .182** | .202 .208 |
+
+Both brains live better than both plain networks, for the first time. She knows well whom to turn to; what is left at the usual
+firmness is mostly the trying out of her training, and does her no harm.
+
+**No pleaser, measured anew.** Someone who minds only their own needs gave in more often (.27) than the network trained to
+please (.25), so counting that was no fair mark. Weighing both pulls at once, her own needs draw the brains by .65 and pleasing
+by .30; the pleaser by -.07 and .76.
+
+**Chemicals** (one brain, long exam): held still, dopamine, acetylcholine and adenosine cost her 11, 21 and 24 in 100;
+serotonin and noradrenaline nothing. After a month with nothing but cruel people she is back where she was.
+
+### Temperament that shows, quarrels that linger (2026-12-23)
+
+Three marks could not be passed by one who knows everything: four characters were told apart .35 to .47 of the time (mark
+.80), a quarrel changed what came next by 2 in 100, and long lives went downhill for anyone, as people who changed grew
+colder on the whole. So in `world.py` temperaments now differ in how soon a need runs down, and chemistry has more say in it
+(`VARIES`, `CHEMISTRY`); a quarrel cools warmth while it is fresh (`COOLS`); who changes becomes as if just met (`TURNS`).
+In such lives the brain above, without learning anything new, is told apart .97 of the time.
