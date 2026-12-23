@@ -20,6 +20,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from . import context, mentions, titles, transport
 from . import signals as signal_format
 from .exceptions import BrainError
+from .lactea import USER
 from .loop import ACTIVE, TERMINAL, VERIFY_PROMPT, Loop
 from .toolkits import Attention
 from .toolkits.memory import session_memory
@@ -413,7 +414,14 @@ class Runs:
                                       {"content": content, "display": display, "origin": f"run:{run['id']}",
                                        "memory": self._chat_memory(run), **_stored(items)},
                                       change_options=lambda now: {**now, "input": None})
+        self._came(logged, items)
         emit({"type": "input", "id": logged["id"], "text": display})
+
+    def _came(self, logged: dict, items: List[dict]) -> None:
+        """A message's pictures, for her device."""
+        self.brain.device.pictures(logged, [
+            {"url": item["url"], "source": USER, "about": logged["display"] or "", "path": item.get("path", "")}
+            for item in items if item["type"] == "image"])
 
     def _chat_memory(self, run: dict) -> dict:
         """The chat's memory as a message finds it, kept with the message: a return to it gives the chat that
@@ -449,6 +457,7 @@ class Runs:
                                       {"content": content, "display": display, "memory": self._chat_memory(run),
                                        **_stored(items)},
                                       change_options=consumed)
+        self._came(logged, items)
         emit({"type": "steered", "text": display or "", "id": logged["id"]})
         return logged
 

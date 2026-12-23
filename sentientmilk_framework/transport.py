@@ -56,6 +56,13 @@ def validate_image(data_url) -> str:
     return data_url
 
 
+def picture_file(path, pixels: int) -> str:
+    """A file's picture as the model gets it. ValueError when it is none, OSError when it cannot be read."""
+    with open(path, "rb") as file:
+        data = base64.b64encode(file.read()).decode("ascii")
+    return encode_image(validate_image(f"data:image/jpeg;base64,{data}"), pixels)
+
+
 def fitted(width: int, height: int, pixels: int) -> Tuple[int, int]:
     """A picture's size shrunk to at most ``pixels`` pixels (0: as it is), never grown."""
     if not pixels or width * height <= pixels:

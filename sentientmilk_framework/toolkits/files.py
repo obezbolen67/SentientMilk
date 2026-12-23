@@ -253,7 +253,7 @@ def _look(ctx: ToolContext, target: Path, part: str) -> ToolResult:
                 url = transport.encode_image(f"data:{IMAGES[target.suffix.lower()]};base64,{data}", pixels)
                 return ToolResult(f"{target}: an image of {width} x {height} px, attached below " + (
                     "at its full size." if shown == (width, height) else
-                    f"at {shown[0] / width:.2g} of its size. Name a part to see it sharp."), [url])
+                    f"at {shown[0] / width:.2g} of its size. Name a part to see it sharp."), [url], [str(target)])
             numbers = re.fullmatch(r"\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*", part)
             x, y, wide, high = map(int, numbers.groups()) if numbers else (0, 0, 0, 0)
             right, bottom = min(width, x + wide), min(height, y + high)
@@ -267,7 +267,8 @@ def _look(ctx: ToolContext, target: Path, part: str) -> ToolResult:
     output = io.BytesIO()
     piece.save(output, "PNG")
     return ToolResult(f"{target}, its part {x},{y},{right - x},{bottom - y} at {scale:.2g} times its size, attached below.",
-                      [transport.encode_image("data:image/png;base64," + base64.b64encode(output.getvalue()).decode(), pixels)])
+                      [transport.encode_image("data:image/png;base64," + base64.b64encode(output.getvalue()).decode(), pixels)],
+                      [str(target)])
 
 
 @tool(readonly=True, rule_arg="path", args={

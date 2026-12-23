@@ -7,7 +7,6 @@ An attachment is a file mention with ``attached``: its card says Attached, a pic
 an image the model sees (when it sees images), and the model may read the file (and inside an attached folder)
 with the file tools from then on, wherever it is."""
 
-import base64
 import os
 import re
 import time
@@ -323,12 +322,11 @@ def attachment(brain, app: str, session: str, ref: str, pictures: int = 0) -> tu
     if info.st_size > PICTURE_BYTES:
         return f"{head}: only its path, as it is bigger than {size(PICTURE_BYTES)}]", None
     try:
-        url = transport.validate_image(f"data:{IMAGES[path.suffix.lower()]};base64,"
-                                       + base64.b64encode(path.read_bytes()).decode("ascii"))
+        url = transport.picture_file(path, brain.config.values()["image_pixels"])
     except ValueError:
         return f"{head}: only its path, as it does not read as a picture]", None
     return f"{head}: picture {pictures + 1} with this message]", {
-        "type": "image", "url": transport.encode_image(url, brain.config.values()["image_pixels"])}
+        "type": "image", "url": url, "path": str(path)}
 
 
 def _open_to(brain, app: str, session: str, path: Path) -> None:

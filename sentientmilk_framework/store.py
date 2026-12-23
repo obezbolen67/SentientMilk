@@ -355,6 +355,12 @@ class Store:
             row = db.execute(f"SELECT {_EVENT_COLUMNS} FROM events WHERE id = ?", (event,)).fetchone()
         return _event(row) if row else None
 
+    def event_times(self, ids) -> Dict[int, float]:
+        """{id: when} of those of ``ids`` that still are: with the time, as a deleted one's id may be given again."""
+        with self._db() as db:
+            return dict(db.execute("SELECT id, at FROM events WHERE id IN (SELECT value FROM json_each(?))",
+                                   (dump(list(ids)),)).fetchall())
+
     def last_event(self, app: str, session: str, before: int, type: str, name: str = "") -> Optional[dict]:
         """The session's newest event of ``type`` before event ``before``; with ``name``, a call of that tool
         that went well."""

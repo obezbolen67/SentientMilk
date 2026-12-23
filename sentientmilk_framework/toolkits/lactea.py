@@ -1,5 +1,6 @@
 """Her device, Lactea: two tools for any app on it (lactea/device.py)."""
 
+from .. import transport
 from ..lactea import Screen, blocks
 from . import ToolContext, Toolkit, ToolResult, cap, tool
 
@@ -32,8 +33,18 @@ def _where(ctx: ToolContext) -> dict:
 def _shown(ctx: ToolContext, result) -> ToolResult:
     if isinstance(result, ToolResult):
         return result
-    said = f"{result.title}\n{blocks.text(result.blocks)}".strip() if isinstance(result, Screen) else result
-    return ToolResult(cap(ctx, said, "lactea"))
+    if not isinstance(result, Screen):
+        return ToolResult(cap(ctx, result, "lactea"))
+    said, images, files = f"{result.title}\n{blocks.text(result.blocks)}".strip(), [], []
+    for block in result.blocks:  # what is a picture she sees as one
+        if block["type"] == "picture":
+            path = str(block.get("path") or "")
+            try:
+                images.append(block.get("url") or transport.picture_file(path, ctx.brain.config.values()["image_pixels"]))
+                files.append(path)
+            except (OSError, ValueError) as exc:
+                said += f"\n(The picture {path} could not be opened: {exc})"
+    return ToolResult(cap(ctx, said, "lactea"), images, files)
 
 
 @tool(readonly=True, only_in=WORKERS, rule_arg="what", seen=_what, policy_for=_policy, args={

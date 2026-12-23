@@ -454,7 +454,7 @@ class Loop:
                     shown = format_result(answer["result"])  # long ones go to a file, as a tool's do
                     shown = replace(shown, text=cap(ToolContext(self.brain, run, profile), shown.text, "action"))
                     self._result(run, call, name, arguments, shown, answer.get("status", "ok"), emit)
-                    self._attach(run, [(name, arguments, url) for url in answer.get("images") or []])
+                    self._attach(run, [(name, arguments, url, "") for url in answer.get("images") or []])
                 else:  # the app runs it as soon as it is asked: only once the calls before it are done
                     if not waiting and not ready and (call["id"], "action_request") not in asked:
                         self.brain.runs.ask(run, "action", call["id"], name, arguments, emit)
@@ -532,7 +532,8 @@ class Loop:
             for (call, name, _, arguments), future in zip(items, futures):
                 result, status = future.result() if future.done() else (ToolResult(STOPPED_CALL), "error")
                 self._result(run, call, name, arguments, result, status, emit)
-                attachments.extend((name, arguments, url) for url in result.images)
+                attachments.extend((name, arguments, url, path) for url, path in
+                                   itertools.zip_longest(result.images, result.files, fillvalue=""))
 
         groups: List[list] = []  # in the model's order: reads next to each other run together
         for item in ready:
@@ -552,12 +553,15 @@ class Loop:
 
     def _attach(self, run: dict, images: List[tuple]) -> None:
         """Pictures from tool results reach the model as one user message after the results, each with the call it
-        is from (``images``: tool, arguments, picture): of several, and later on, it can tell which is which."""
+        is from (``images``: tool, arguments, picture, its file or ""): of several, and later on, it can tell which is which."""
         if images:
-            blocks = [block for name, arguments, url in images for block in (
-                {"type": "text", "text": f"[Picture from {name} {json.dumps(arguments, ensure_ascii=False)}]"},
+            about = [f"{name} {json.dumps(arguments, ensure_ascii=False)}" for name, arguments, _, _ in images]
+            blocks = [block for said, (_, _, url, _) in zip(about, images) for block in (
+                {"type": "text", "text": f"[Picture from {said}]"},
                 {"type": "image_url", "image_url": {"url": url}})]
-            self.brain.store.add_event(run["app"], run["session"], run["id"], "attachment", {"content": blocks})
+            logged = self.brain.store.add_event(run["app"], run["session"], run["id"], "attachment", {"content": blocks})
+            self.brain.device.pictures(logged, [{"url": url, "source": name, "about": said, "path": path}
+                                                for said, (name, _, url, path) in zip(about, images)])
 
     def _result(self, run, call, name, arguments, result: ToolResult, status: str, emit) -> None:
         self.brain.store.add_event(run["app"], run["session"], run["id"], "tool", {

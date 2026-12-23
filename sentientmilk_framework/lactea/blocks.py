@@ -17,7 +17,7 @@ KINDS: Dict[str, Dict[str, Any]] = {
     "list": {"items": list},  # {text, note?, done?, time?}
     "table": {"rows": list},  # and columns
     "picture": {},  # path (a file) or url (a data URL), caption?
-    "rows": {"items": list},  # {title, note?, time?, mark?, place?, app?}: opens that screen (of another app)
+    "rows": {"items": list},  # {title, note?, time?, mark?, place?, app?}: opens that screen (of another app); picture?: a small one, drawn only
     # {name, label, kind?, value?, options?, note?}; button; values: sent along; as: the filled ones go as one value
     "fields": {"items": list, "action": str},
     "toggles": {"items": list},  # {label, note?, on, action, values?}: the action gets the values and ``on``

@@ -438,6 +438,13 @@ class Device:
         with self._lock:
             return {**kept, "running": self._checking.get(app)}
 
+    def pictures(self, logged: dict, pictures: List[dict]) -> None:
+        """Pictures came into a conversation with the event ``logged``, in its order: {url, source: "user" or the tool,
+        about: what came with it, path: its file or ""}."""
+        if pictures:
+            self.tell("picture", {"host": logged["app"], "session": logged["session"], "event": logged["id"],
+                                  "at": logged["at"], "pictures": pictures})
+
     def tell(self, event: str, data: dict) -> None:
         """Something happened on the device: the apps that listen hear it in order, each on a thread of its own."""
         for name, app in self.apps().items():

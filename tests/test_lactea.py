@@ -1,12 +1,14 @@
 """Lactea, her device: apps that are folders, used by her with two tools and by the user in a window."""
 
+import base64
 import json
+import re
 import sys
 import time
 
 import pytest
 import requests
-from conftest import turn, wait_for
+from conftest import MILK, turn, wait_for
 
 from sentientmilk_framework import BrainError
 from sentientmilk_framework.lactea import blocks
@@ -694,3 +696,94 @@ def test_she_makes_a_login_and_never_sees_its_password(brain, device):
     assert device.policy("keys", "delete", {"login": "forum"}) == "ask" and device.policy("keys", "make", {}) == "auto"
     brain.client.lactea_do("keys", "delete", {"login": "forum"})
     assert device.logins() == []
+
+
+# ============== Gallery ==============
+
+def photo(color, path=None, size=(400, 300)):
+    from io import BytesIO
+
+    from PIL import Image
+
+    out = BytesIO()
+    Image.new("RGB", size, color).save(out, "PNG")
+    if path:
+        path.write_bytes(out.getvalue())
+    return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+
+
+def kept_pictures(brain, count):
+    return wait_for(lambda: (lambda found: found if len(found) == count else None)(brain.store.device_records("gallery", "")))
+
+
+def test_every_source_leaves_a_link_and_she_opens_one(brain, device):
+    brain.client.update_app("milk", rules={"allow": ["*"]})
+    red, blue = brain.work / "red.png", brain.work / "blue.png"
+    photo("red", red), photo("blue", blue)
+    brain.client.declare_app("milk", **{**MILK, "toolkits": [*MILK["toolkits"], "files"], "actions": [
+        {"name": "snap", "description": "A picture of the screen.", "parameters": {"type": "object", "properties": {}}}]})
+    brain.client.update_session("milk", "main", cwd=str(brain.work), roots=[str(brain.work)], title="Colours")
+    brain.provider.replies += [tool_call("files_read", {"path": "blue.png"}, "a"), tool_call("snap", {}, "b"), "Seen."]
+    brain.client.turn("milk", "main", "look at this", items=[{"type": "image", "url": photo("green")},
+                                                             {"type": "mention", "kind": "file", "ref": str(red), "attached": True}],
+                      on_action=lambda event: ("ok", [photo("white")]), on_approval=lambda event: "allow")
+    kept_pictures(brain, 4)
+    text = blocks.text(device.open("gallery").blocks)
+    assert "Colours: 2 pictures" in text and "from the user" in text and "from files_read" in text and "from snap" in text
+    user = brain.client.lactea_open("gallery")["blocks"][1]["items"]
+    assert all(row["picture"].startswith("data:image/jpeg") for row in user) and any("from you" in row["note"] for row in user)
+    place = re.search(r"blue.png.*place: (picture/\w+)", text).group(1)
+    brain.provider.replies += [tool_call("lactea_open", {"app": "gallery", "place": place}, "c"), "Blue."]
+    turn(brain, "milk", "which was blue?")
+    last = brain.provider.sent[-1]["messages"]
+    assert str(blue) in next(m["content"] for m in last if m.get("tool_call_id") == "c")
+    pictures = [b for m in last if isinstance(m["content"], list) for b in m["content"] if b["type"] == "image_url"]
+    assert len(pictures) == 5  # the one she opened came with it
+    time.sleep(0.3)
+    assert len(brain.store.device_records("gallery", "")) == 4 and "from lactea_open" not in shown(brain, "gallery")[1]
+    assert "blue.png" in shown_find(brain, "blue") and "blue.png" not in shown_find(brain, "snap")
+
+
+def shown_find(brain, words):
+    return blocks.text(brain.client.lactea_do("gallery", "find", {"words": words})["blocks"])
+
+
+def test_dead_links_go_and_moved_ones_follow(brain, device):
+    path = brain.work / "red.png"
+    photo("red", path)
+    red = [{"type": "mention", "kind": "file", "ref": str(path), "attached": True}]
+    for session, items in (("one", red), ("two", red), ("two", [{"type": "image", "url": photo("green")}])):
+        brain.provider.replies += ["ok"]
+        brain.client.turn("milk", session, "look", items=items)
+    [first, second] = kept_pictures(brain, 2)
+    wait_for(lambda: len(brain.store.device_records("gallery", "")[0][1]["places"]) + len(
+        brain.store.device_records("gallery", "")[1][1]["places"]) == 3)  # the same picture twice is one
+    app = device.apps()["gallery"]
+    path.unlink()
+    app.check(device.context("gallery", "app"))
+    records = {id: data["places"] for id, data, _ in brain.store.device_records("gallery", "")}
+    assert len(records) == 2 and not any(place["path"] for places in records.values() for place in places)
+    brain.client.delete_session("milk", "one")  # the other chat still has it
+    assert len(brain.client.lactea_open("gallery")["blocks"][1]["items"]) == 1  # both from the user, in chat two
+    brain.client.delete_session("milk", "two")
+    assert brain.client.lactea_open("gallery")["blocks"][1]["items"] == []  # at once, not only at the next check
+    app.check(device.context("gallery", "app"))
+    assert brain.store.device_records("gallery", "") == []
+    with pytest.raises(BrainError, match="no place"):
+        brain.client.lactea_open("gallery", f"picture/{first[0]}")
+
+
+def test_many_pictures_of_one_source_are_a_row_that_opens_in_pages(brain, device):
+    app, ctx = device.apps()["gallery"], device.context("gallery", "app")
+    blockses = [{"type": "image_url", "image_url": {"url": photo((n, 0, 0), size=(1600, 1000))}} for n in range(130)]
+    brain.client.update_session("milk", "main", title="Flicks")
+    logged = brain.store.add_event("milk", "main", None, "attachment", {"content": blockses})
+    app.hears["picture"](ctx, {"host": "milk", "session": "main", "event": logged["id"], "at": logged["at"], "pictures": [
+        {"url": b["image_url"]["url"], "source": "snap", "about": f"snap {n}", "path": ""} for n, b in enumerate(blockses)]})
+    [row] = brain.client.lactea_open("gallery")["blocks"][1]["items"]
+    assert row["title"] == "Flicks: 130 pictures"
+    seen, place = 0, row["place"]
+    while place:
+        rows, *more = brain.client.lactea_open("gallery", place)["blocks"]
+        seen, place = seen + len(rows["items"]), more[0]["items"][0]["place"] if more else ""
+    assert seen == 130
