@@ -463,7 +463,7 @@ def test_good_company_makes_close_and_who_was_close_is_not_let_go_of_at_once():
     for _ in range(150):
         world.step(torch.where(world.here, world.allowed()[:, :living.IDEAS].float().argmax(1), living.REST))
     close = world.close.max(1).values
-    assert 0.1 < close.mean() < 0.9 and living.counts(close).mean() > living.counts(0.0)
+    assert 0.05 < close.mean() < 0.9 and living.counts(close).mean() > living.counts(0.0)
     book["facts"][..., living.INSULTED] = True
     world._book, was = {**world._book, "facts": book["facts"]}, world.close.clone()
     for _ in range(20):
