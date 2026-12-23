@@ -230,11 +230,13 @@ class BrainClient:
              items: Optional[List[dict]] = None, context: Optional[Dict[str, str]] = None, reply: str = "required",
              max_steps: Optional[int] = None, on_event: Optional[Callable[[dict], None]] = None,
              on_approval: Optional[Callable[[dict], Any]] = None,
-             on_action: Optional[Callable[[dict], Any]] = None, occurrence: Optional[int] = None) -> dict:
+             on_action: Optional[Callable[[dict], Any]] = None, occurrence: Optional[int] = None,
+             device: bool = False) -> dict:
         """One turn. Events reach ``on_event`` as they happen. ``on_approval(event)`` answers approval
         requests with "allow", "always", "deny" or ("deny", reason); without it they are denied.
         ``on_action(event)`` runs a declared action (``event["name"]``, ``event["arguments"]``) and
         returns its result, or ``(result, [image data URLs])``; an exception becomes an error result.
+        ``device``: a turn with what Lactea has for her in ``session`` (device_pending), with no text of its own.
         ``max_steps``: a limit on the turn's model calls, which has none otherwise (an eval's cap)."""
         inputs = list(items or [])
         if text:
@@ -244,6 +246,8 @@ class BrainClient:
         payload = {"input": inputs, "context": context or {}, "reply": reply}
         if occurrence is not None:
             payload['occurrence'] = occurrence
+        if device:
+            payload["device"] = True
         if max_steps:
             payload["max_steps"] = max_steps
         tools: List[dict] = []
@@ -350,6 +354,13 @@ class BrainClient:
     def events(self, app: str, after: int = 0) -> Iterator[dict]:
         """Notifications for an app (tasks, jobs, schedules), from ``after`` on, then live."""
         return self._stream("GET", "/events", params={"app": app, "after": after})
+
+    # ============== Lactea ==============
+
+    def device_pending(self, app: str) -> List[str]:
+        """The sessions where Lactea has something to tell her now: start each with ``turn(..., device=True)``. The
+        news ``lactea.ready`` {session} says when to look; it is live only, this is what holds."""
+        return self._call("GET", f"/apps/{app}/lactea")["sessions"]
 
     # ============== Schedules and toolkits ==============
 

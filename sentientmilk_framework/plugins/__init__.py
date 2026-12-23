@@ -252,7 +252,7 @@ class Plugins:
         if not isinstance(app, App):
             raise TypeError(f"{name} must define APP (a sentientmilk_framework.lactea.App)")
         app.name = plugin.name
-        app.check()
+        app.validate()
         return app
 
     # ============== What the brain uses ==============

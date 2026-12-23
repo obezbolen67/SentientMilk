@@ -17,7 +17,7 @@ KINDS: Dict[str, Dict[str, Any]] = {
     "list": {"items": list},  # {text, note?, done?, time?}
     "table": {"rows": list},  # and columns
     "picture": {},  # path (a file) or url (a data URL), caption?
-    "rows": {"items": list},  # {title, note?, time?, mark?, place?}: place opens that screen
+    "rows": {"items": list},  # {title, note?, time?, mark?, place?, app?}: opens that screen (of another app)
     "fields": {"items": list, "action": str},  # {name, label, kind?, value?, options?}; button, values
     "toggles": {"items": list},  # {label, note?, on, action, values?}: the action gets the values and ``on``
     "buttons": {"items": list},  # {label, action, values?} or {label, place}
@@ -79,6 +79,11 @@ def _noted(text: Any, *more: Any) -> str:
     return " - ".join(str(part) for part in (text, *more) if part not in (None, ""))
 
 
+def _leads(item: dict) -> str:
+    where = ", ".join(f"{key}: {item[key]}" for key in ("app", "place") if item.get(key))
+    return f" [{where}]" if where else ""
+
+
 def _text(block: dict) -> str:
     kind, items = block["type"], block.get("items") or []
     if kind in ("text", "note"):
@@ -96,7 +101,7 @@ def _text(block: dict) -> str:
         return "[Picture] " + _noted(block.get("caption"), block.get("path"))
     if kind == "rows":
         return "\n".join("- " + _noted(item["title"], item.get("time"), item.get("mark"), item.get("note")) +
-                         (f" [place: {item['place']}]" if item.get("place") else "") for item in items) or "(nothing)"
+                         _leads(item) for item in items) or "(nothing)"
     if kind == "fields":
         lines = [f"{item.get('label') or item['name']}: " + (
             "(hidden)" if item.get("kind") == "secret" else str(item.get("value", "")) or "(empty)") for item in items]

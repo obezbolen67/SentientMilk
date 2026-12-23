@@ -30,8 +30,7 @@ def _shown(ctx: ToolContext, result) -> ToolResult:
     "place": "A screen of the app, as a row's [place: ...] says; empty for its first."})
 def lactea_open(ctx: ToolContext, app: str = "", place: str = ""):
     """Look at your device: the home screen, or an app's screen as text."""
-    device = ctx.brain.device
-    return _shown(ctx, device.open(app, place, host=ctx.app, session=ctx.session) if app else device.home())
+    return _shown(ctx, ctx.brain.device.open(app, place, host=ctx.app, session=ctx.session))
 
 
 @tool(policy="auto", rule_arg="what", seen=_what, policy_for=_policy, guide=_apps, args={

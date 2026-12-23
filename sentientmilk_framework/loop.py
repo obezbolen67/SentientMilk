@@ -319,6 +319,8 @@ class Loop:
                     brain.note(run["app"], run["session"], LAST_STEP)
                 if run["kind"] in ("turn", "task"):
                     self.brain.agents.take_mail(run)  # what its agents sent meanwhile
+                if run["kind"] == "turn":
+                    self.brain.device.take(run)  # important notifications that came meanwhile
                 self.brain.runs.take_messages(run, emit)
                 message, usage = self._think(run, profile, toolset, emit)
                 store.add_event(run["app"], run["session"], run_id, "assistant", {"message": message, "usage": usage})

@@ -78,6 +78,12 @@ CREATE TABLE IF NOT EXISTS device_records (
     app TEXT NOT NULL, collection TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, at REAL NOT NULL,
     PRIMARY KEY (app, collection, id)
 );
+CREATE TABLE IF NOT EXISTS device_notifications (
+    id INTEGER PRIMARY KEY, app TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL,
+    place TEXT NOT NULL, session TEXT NOT NULL, important INTEGER NOT NULL, at REAL NOT NULL, due REAL NOT NULL,
+    state TEXT NOT NULL DEFAULT 'waiting', run INTEGER
+);
+CREATE INDEX IF NOT EXISTS device_notifications_waiting ON device_notifications(state, important, due);
 """
 NOTIFICATION_DAYS = 7
 NOTIFICATIONS_PER_APP = 1000
@@ -714,6 +720,80 @@ class Store:
             rows = db.execute("SELECT id, data, at FROM device_records WHERE app = ? AND collection = ? ORDER BY at, id",
                               (app, collection)).fetchall()
         return [(id, json.loads(data), at) for id, data, at in rows]
+
+    _DEVICE_KEYS = ("id", "app", "kind", "title", "text", "place", "session", "important", "at", "due", "state", "run")
+
+    def _device_rows(self, db, clause: str = "", params: tuple = ()) -> List[dict]:
+        rows = db.execute(f"SELECT {', '.join(self._DEVICE_KEYS)} FROM device_notifications {clause} ORDER BY id", params)
+        return [{**dict(zip(self._DEVICE_KEYS, row)), "important": bool(row[7])} for row in rows]
+
+    def add_device_notification(self, **fields: Any) -> int:
+        with self._db() as db:
+            return db.execute(f"INSERT INTO device_notifications({', '.join(fields)}) VALUES ({','.join('?' * len(fields))})",
+                              tuple(fields.values())).lastrowid
+
+    def device_notifications(self) -> List[dict]:
+        """What is on the lock screen, the oldest first: ``waiting``, or ``told`` (it reached her)."""
+        with self._db() as db:
+            return self._device_rows(db)
+
+    _REACHES = "WHERE state = 'waiting' AND important = 1 AND due <= ?"
+
+    def device_reaching(self) -> List[dict]:
+        """Those that are to reach her now."""
+        with self._db() as db:
+            return self._device_rows(db, self._REACHES, (time.time(),))
+
+    def next_device_due(self) -> Optional[float]:
+        with self._db() as db:
+            return db.execute("SELECT MIN(due) FROM device_notifications WHERE state = 'waiting' AND important = 1 "
+                              "AND due > ?", (time.time(),)).fetchone()[0]
+
+    def _told(self, db, rows: List[dict], run: int) -> None:
+        db.executemany("UPDATE device_notifications SET state = 'told', run = ? WHERE id = ?", [(run, r["id"]) for r in rows])
+
+    def start_device_run(self, app: str, session: str, context: dict, items: Callable[[List[dict]], list]) -> Optional[int]:
+        """A turn with what is to reach her in ``session``, told as it is made (None when nothing is): a crash
+        neither loses nor repeats one."""
+        with self._db() as db:
+            rows = self._device_rows(db, self._REACHES + " AND session = ?", (time.time(), session))
+            if not rows:
+                return None
+            run = self._new_run(db, app, session, "turn", {"input": items(rows), "context": context,
+                                                           "reply": "optional", "device": True})
+            self._told(db, rows, run)
+            return run
+
+    def tell_device_run(self, run: dict, words: Callable[[List[dict]], str]) -> None:
+        """A turn going on hears at its next step what is to reach her now, from every app and thread."""
+        with self._db() as db:
+            rows = self._device_rows(db, self._REACHES, (time.time(),))
+            if rows:
+                db.execute("INSERT INTO events(app, session, run, at, type, data) VALUES (?, ?, NULL, ?, 'note', ?)",
+                           (run["app"], run["session"], time.time(), dump({"text": words(rows)})))
+                self._told(db, rows, run["id"])
+
+    def untell_device_run(self, run: int) -> None:
+        """The brain stopped before she thought about what this turn told her: it is to reach her still."""
+        with self._db() as db:
+            if not db.execute("SELECT 1 FROM events WHERE run = ? AND type = 'assistant'", (run,)).fetchone():
+                db.execute("UPDATE device_notifications SET state = 'waiting', run = NULL WHERE run = ?", (run,))
+
+    def snooze_device_notifications(self, ids: List[int], due: float) -> None:
+        with self._db() as db:
+            db.executemany("UPDATE device_notifications SET state = 'waiting', important = 1, run = NULL, due = ? "
+                           "WHERE id = ?", [(due, id) for id in ids])
+
+    def delete_device_notifications(self, ids: Iterable[int] = (), app: Optional[str] = None) -> int:
+        with self._db() as db:
+            if app is not None:
+                return db.execute("DELETE FROM device_notifications WHERE app = ?", (app,)).rowcount
+            return sum(db.execute("DELETE FROM device_notifications WHERE id = ?", (id,)).rowcount for id in ids)
+
+    def forget_device_app(self, app: str) -> None:
+        with self._db() as db:
+            db.execute("DELETE FROM device_records WHERE app = ?", (app,))
+            db.execute("DELETE FROM device_notifications WHERE app = ?", (app,))
 
     # ============== Sessions' memory ==============
 

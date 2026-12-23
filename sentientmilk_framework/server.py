@@ -108,8 +108,26 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError("request body must be a JSON object")
         return data
 
+    def _posted(self) -> None:
+        device = self.server.brain.device
+        app = device.app_of_key(self.headers.get("Authorization", "").removeprefix("Bearer "))
+        if app is None:
+            return self._fail(401, "unauthorized", "Missing or wrong key: Lactea's Settings make one for an app")
+        try:
+            body = self._body()
+            unknown = set(body) - {"kind", "title", "text", "place", "thread"}
+            if unknown:
+                raise ValueError(f"Unknown fields: {sorted(unknown)}")
+            self._send(200, {"id": device.notify(app, **body)})
+        except OverflowError:
+            self._fail(413, "bad_request", f"Request body is over {MAX_BODY} bytes")
+        except (ValueError, TypeError) as exc:
+            self._fail(400, "bad_request", str(exc))
+
     def _dispatch(self, method: str) -> None:
         self.close_connection = True
+        if method == "POST" and self.path == "/v1/lactea/notify":  # by a program outside, with an app's own key
+            return self._posted()
         expected = f"Bearer {self.server.token}"
         if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected.encode()):
             return self._fail(401, "unauthorized", "Missing or wrong token")
@@ -293,6 +311,8 @@ class _Handler(BaseHTTPRequestHandler):
         elif rest == ['scheduled'] and method == 'GET':
             found = brain.runs.scheduled_pending(app) if query.get('pending', '1') == '1' else brain.store.occurrences(app)
             self._send(200, {'occurrences': found})
+        elif rest == ["lactea"] and method == "GET":
+            self._send(200, {"sessions": brain.device.pending(app)})
         elif rest == ["jobs"] and method == "GET":
             from .toolkits.shell import last_line
 
@@ -354,14 +374,17 @@ class _Handler(BaseHTTPRequestHandler):
         return True
 
     def _turn(self, app: str, session: str, body: dict) -> None:
-        unknown = set(body) - {"input", "context", "reply", "max_steps", 'occurrence'}
+        unknown = set(body) - {"input", "context", "reply", "max_steps", "occurrence", "device"}
         if unknown:
             raise ValueError(f"Unknown turn fields: {sorted(unknown)}")
         occurrence = body.get('occurrence')
         if occurrence is not None and (type(occurrence) is not int or occurrence < 1):
             raise ValueError('occurrence must be a positive whole number')
         pixels = self.server.brain.config.values()["image_pixels"]
-        items = validate_items(body.get("input"), pixels) if occurrence is None else []
+        device = body.get("device", False)
+        if not isinstance(device, bool):
+            raise ValueError("device must be true or false")
+        items = validate_items(body.get("input"), pixels) if occurrence is None and not device else []
         context = body.get("context") or {}
         if not isinstance(context, dict) or not all(isinstance(v, str) for v in context.values()):
             raise ValueError("context must map names to strings")
@@ -384,7 +407,8 @@ class _Handler(BaseHTTPRequestHandler):
             finally:
                 runs.release_scheduled_stream(app, occurrence)
             return
-        run_id, listener = runs.start_turn(app, session, items, context, reply, max_steps=steps)
+        run_id, listener = runs.start_device_turn(app, session, context) if device else \
+            runs.start_turn(app, session, items, context, reply, max_steps=steps)
         self._stream_turn(run_id, listener)
 
     def _stream_turn(self, run_id: int, listener, replay: bool = False) -> None:
@@ -438,7 +462,7 @@ class _Handler(BaseHTTPRequestHandler):
                 brain.bus.unsubscribe(("app", app), listener)
                 return
             sent = notification["id"]
-        self._follow(("app", app), listener, skip=lambda n: n["id"] <= sent)
+        self._follow(("app", app), listener, skip=lambda n: n.get("id", sent + 1) <= sent)  # live news has none
 
     def _task_route(self, method: str, rest: list, body: dict, query: dict) -> bool:
         brain = self.server.brain

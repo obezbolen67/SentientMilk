@@ -24,8 +24,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+HOME = "home"  # the device itself, used like an app
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
-HER, USER = "her", "user"  # who uses an app
+HER, USER, ITSELF = "her", "user", "app"  # who uses an app; itself: its check, or what it listens to
 
 
 @dataclass
@@ -66,9 +67,14 @@ class App:
     open: Callable  # (ctx, place) -> Screen; place "" is its first screen, others are the app's own
     actions: List[Action] = field(default_factory=list)
     kinds: List[Kind] = field(default_factory=list)
+    # what it does by itself in the background: ``check(ctx)`` every so many seconds, whether or not anyone is there
+    check: Optional[Callable] = None
+    every: float = 0
+    # what it wants to hear of on the device: {event: f(ctx, data)}
+    hears: Dict[str, Callable] = field(default_factory=dict)
     name: str = ""  # its plugin's: set as it loads
 
-    def check(self) -> None:
+    def validate(self) -> None:
         """What is wrong with how it was written, said so that its author can put it right."""
         for what, value in (("title", self.title), ("about", self.about)):
             if not isinstance(value, str) or not value.strip():
@@ -80,6 +86,12 @@ class App:
                 raise ValueError(f"the app {self.name} has a wrong or repeated {what} name: {wrong[0]!r}")
         if not callable(self.open) or not all(callable(action.do) for action in self.actions):
             raise ValueError(f"the app {self.name}: open and each action's do must be functions")
+        if self.name == HOME:
+            raise ValueError(f"{HOME} is the device's own name: give the app another one")
+        if self.check is not None and not (callable(self.check) and self.every > 0):
+            raise ValueError(f"the app {self.name}: check is a function, and every says how many seconds apart")
+        if not all(callable(hears) for hears in self.hears.values()):
+            raise ValueError(f"the app {self.name}: hears must map events to functions")
 
     def action(self, name: str) -> Optional[Action]:
         return next((action for action in self.actions if action.name == name), None)
@@ -115,7 +127,7 @@ class AppContext:
     app: App
     records: Records
     settings: dict  # its plugin's
-    by: str = HER  # who does it: "her" or "user"
+    by: str = HER  # who does it: "her", "user", or "app" (itself, in the background)
     host: str = ""  # the SentientMilk app and the session she does it in
     session: str = ""
     now: float = field(default_factory=time.time)
@@ -123,3 +135,9 @@ class AppContext:
     @property
     def brain(self):
         return self.device.brain
+
+    def notify(self, kind: str, title: str, text: str = "", place: str = "", thread: str = "") -> int:
+        """Give a notification of one of the app's kinds: whether it reaches her now is the kind's toggle.
+        ``place``: the screen it leads to; ``thread``: what it belongs to (a chat, an entry), which keeps a
+        conversation of its own."""
+        return self.device.notify(self.app.name, kind, title, text, place, thread)

@@ -80,6 +80,10 @@ class Bus:
             if not self._listeners.get(key):
                 self._listeners.pop(key, None)
 
+    def listening(self, key: tuple) -> bool:
+        with self._lock:
+            return bool(self._listeners.get(key))
+
     def publish(self, key: tuple, event: dict) -> None:
         with self._lock:
             listeners = list(self._listeners.get(key, []))
@@ -204,6 +208,16 @@ class Runs:
             self.brain.bus.unsubscribe(('run', run_id), listener)
             raise
         return run_id, listener, not created
+
+    def start_device_turn(self, app: str, session: str, context: dict):
+        """A turn with what Lactea has for her in ``session`` (lactea/device.py)."""
+        self.brain.device.make_session(app, session)
+        run_id = self.store.start_device_run(app, session, context, self.brain.device.items)
+        if run_id is None:
+            raise BrainError("nothing_new", "Nothing on Lactea waits to reach her there", http_status=409)
+        listener = self.brain.bus.subscribe(("run", run_id))
+        self.spawn(run_id)
+        return run_id, listener
 
     def start_task(self, app: str, parent_session: Optional[str], goal: str, *, toolkits: Optional[list] = None,
                    verify: bool = False, allow: Optional[list] = None, context: str = "compact",
@@ -584,6 +598,8 @@ class Runs:
                                   'schedule': pending['schedule'], 'session': run['session']})
                 self.brain.scheduler.wake()  # the brain starts it itself for an app that does not call back
         self.brain.agents.run_ended(run)
+        if run["kind"] == "turn":
+            self.brain.device.reach()  # she is free now
 
     def recover(self) -> None:
         waiting_reviewers = self.store.runs(kind="subagent", statuses=("input_required",), limit=1000)
@@ -603,6 +619,7 @@ class Runs:
                     not self.store.run_events(run["id"]):
                 self.spawn(run["id"])  # never started: nothing was lost
             else:
+                self.store.untell_device_run(run["id"])
                 self.store.add_event(run["app"], run["session"], run["id"], "end",
                                      {"status": "failed", "reply": "", "signals": {}, "silent": False,
                                       "error": {"type": "interrupted", "message": "The brain stopped during this run"}})

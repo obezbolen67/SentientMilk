@@ -170,6 +170,7 @@ class Brain:
             self.store.update_job(job, status="lost", ended=time.time())
         self.runs.start()
         self.scheduler.start()
+        self.device.start()
         self.mcp.start()
         self.browser.start()
         self.claude.known()  # what Claude Code offers, asked now: her first turn already names its models right
@@ -177,6 +178,7 @@ class Brain:
     def close(self) -> None:
         self.stopping.set()
         self.scheduler.stop()
+        self.device.stop()
         self.runs.stop()
         self.superagents.close()
         self.claude.close()
@@ -226,6 +228,7 @@ class Brain:
         result = change()
         if self.plugins.mcp_servers() != before:
             self.mcp.restart()
+        self.device.wake()  # an app that came has things to check
         return result
 
     def update_plugin(self, name: str, enabled: Optional[bool] = None, settings: Optional[dict] = None,
@@ -241,6 +244,7 @@ class Brain:
 
     def remove_plugin(self, name: str) -> None:
         self._changing_plugins(lambda: self.plugins.remove(name))
+        self.device.forget(name)
 
     def profile(self, app: str, session: str, overrides: Optional[dict] = None) -> dict:
         """Everything a run of this session needs to know about who it is and what it may do."""
