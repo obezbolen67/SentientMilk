@@ -53,7 +53,7 @@ def test_she_installs_her_plugin_after_asking_and_its_tools_ask_until_trusted(br
     asked = approvals_of(install(brain))
     assert [(e["name"], e["always_ask"]) for e in asked] == [("plugin_install", True)]
     said = results(brain)["i1"]
-    assert "moon_phase" in said and "ask the user every time" in said
+    assert "moon_phase" in said and "each use of it will ask the user" in said
     plugin = next(p for p in brain.client.plugins() if p["name"] == "moon")
     assert plugin["enabled"] and not plugin["trusted"] and plugin["source"] == str(workshop)
 

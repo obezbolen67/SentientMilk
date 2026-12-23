@@ -56,7 +56,8 @@ def _whose(ctx, entry: dict) -> str:
 
 
 def _row(ctx, entry: dict, when: str) -> dict:
-    return {"title": entry["payload"]["title"], "time": when, "note": entry["payload"]["text"], "mark": _whose(ctx, entry),
+    title, note = entry["payload"]["title"], entry["payload"]["text"]
+    return {"title": title, "time": when, "note": note if note != title else "", "mark": _whose(ctx, entry),
             "place": f"entry/{entry['id']}"}
 
 

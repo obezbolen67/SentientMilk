@@ -155,7 +155,7 @@ def look(ctx, place):
     places = pictures[id]
     first = places[0]
     if kind == "picture":
-        return Screen(_name(first), [
+        return Screen(Path(first["path"]).name or "Picture", [
             {"type": "picture", "url": _url(ctx, places), "caption": " ".join(first["about"].split())},
             {"type": "facts", "items": [
                 ["From", _source(ctx, first)], ["Chat", _chat(ctx, first)], ["When", ago(first["at"], ctx.now)],

@@ -560,8 +560,10 @@ class Loop:
                 {"type": "text", "text": f"[Picture from {said}]"},
                 {"type": "image_url", "image_url": {"url": url}})]
             logged = self.brain.store.add_event(run["app"], run["session"], run["id"], "attachment", {"content": blocks})
-            self.brain.device.pictures(logged, [{"url": url, "source": name, "about": said, "path": path}
-                                                for said, (name, _, url, path) in zip(about, images)])
+            self.brain.device.pictures(logged, [{
+                "url": url, "source": name, "path": path,
+                "about": " ".join([name, *(str(value) for value in arguments.values() if isinstance(value, (str, int, float))
+                                           and not isinstance(value, bool))])} for name, arguments, url, path in images])
 
     def _result(self, run, call, name, arguments, result: ToolResult, status: str, emit) -> None:
         self.brain.store.add_event(run["app"], run["session"], run["id"], "tool", {

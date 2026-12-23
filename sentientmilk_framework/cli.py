@@ -98,7 +98,7 @@ def _notifications(client, app: str) -> None:
     while True:
         try:
             for notification in client.events(app, after):
-                after = notification["id"]
+                after = notification["id"]  # of live news: the last kept one's
                 if notification["type"] in ("task.completed", "task.failed", "task.input_required", "job.finished") \
                         or notification["type"] == "schedule.updated" and notification["data"].get("status"):
                     data = notification["data"]  # a schedule's run ended: its conversation has what it did

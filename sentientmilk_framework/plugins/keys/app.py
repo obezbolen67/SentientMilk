@@ -65,7 +65,7 @@ def look(ctx, place):
         login = _login(ctx, name)
         values = {"login": name}
         return Screen(name, [
-            {"type": "facts", "items": [["Site", login["site"]], ["Username", login["username"]], ["Made by", ctx.whose(login["by"])],
+            {"type": "facts", "items": [["Site", login["site"]], ["Username", login["username"]], ["Whose", ctx.whose(login["by"])],
                                         ["Password", "kept, never shown to " + ctx.say("you", "her")]]},
             *([{"type": "fields", "action": "change", "button": "Save", "values": values, "items": [
                 {"name": "site", "label": "Site", "value": login["site"], "note": WHERE},

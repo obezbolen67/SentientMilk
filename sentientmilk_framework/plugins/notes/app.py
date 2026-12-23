@@ -54,8 +54,8 @@ def look(ctx, place):
     if kind == "guide":
         title, original, edited = _guide(ctx, name)
         return Screen(title, [
-            {"type": "note", "text": ctx.say("Comes to you with its tool, every time. Only the user changes it.",
-                                             "Comes to her with its tool, every time.") +
+            {"type": "note", "text": ctx.say("How your tools and apps are used. Only the user changes it.",
+                                             "What she reads about it; yours to change.") +
              (" This is the user's version." if edited is not None else "")},
             {"type": "fields", "action": "write_guide", "button": "Save", "values": {"guide": name}, "items": [
                 {"name": "text", "label": "Guide", "kind": "long", "value": original if edited is None else edited}]},

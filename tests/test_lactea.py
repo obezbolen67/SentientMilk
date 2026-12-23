@@ -10,7 +10,7 @@ import pytest
 import requests
 from conftest import MILK, turn, wait_for
 
-from sentientmilk_framework import BrainError
+from sentientmilk_framework import BrainError, guides
 from sentientmilk_framework.lactea import blocks
 from sentientmilk_framework.testing import tool_call
 from sentientmilk_framework.toolkits import ToolError
@@ -566,7 +566,9 @@ def test_every_guide_belongs_to_a_tool():
 
     profile = {"super": "Claude", "guides": {name: f"<{name}>" for name in guides.names()}}
     said = "\n".join(tool.guide_for(profile) for kit in builtin().values() for tool in kit.tools)
-    assert all(said.count(f"<{name}>") == 1 for name in guides.names())
+    told = "\n".join(tool.description for kit in builtin().values() for tool in kit.tools)
+    # comes with a tool, or a tool says where it is
+    assert all(said.count(f"<{name}>") + told.count(f"guide/{name}\"") == 1 for name in guides.names())
 
 
 # ============== Calendar ==============
@@ -787,3 +789,27 @@ def test_many_pictures_of_one_source_are_a_row_that_opens_in_pages(brain, device
         rows, *more = brain.client.lactea_open("gallery", place)["blocks"]
         seen, place = seen + len(rows["items"]), more[0]["items"][0]["place"] if more else ""
     assert seen == 130
+
+
+def test_the_guide_to_writing_an_app_makes_one_that_works(brain, device):
+    """Its own example, installed as she would, used by both, and every icon it names is drawn by MilkChan."""
+    guide = guides.original("apps")
+    manifest, code = re.search(r"^plugin\.json\n(.*?)\n\napp\.py\n(.*?)\n\n- ctx\.records", guide, re.S | re.M).groups()
+    folder = brain.work / "books"
+    folder.mkdir()
+    (folder / "plugin.json").write_text(manifest, encoding="utf-8")
+    (folder / "app.py").write_text(code, encoding="utf-8")
+    brain.client.update_session("milk", "main", cwd=str(brain.work), roots=[str(brain.work)])
+    brain.client.declare_app("milk", **{**MILK, "toolkits": [*MILK["toolkits"], "plugins"]})
+    brain.provider.replies += [tool_call("lactea_open", {"app": "notes", "place": "guide/apps"}),
+                               tool_call("plugin_install", {"folder": "books"}),
+                               tool_call("lactea_do", {"app": "books", "action": "add", "values": {"title": "Dune", "pages": "600"}}),
+                               tool_call("lactea_open", {"app": "books", "place": "book/dune"}), "ok"]
+    asked = []
+    events = turn(brain, "milk", "go", on_approval=lambda e: asked.append(e["name"]) or "allow")["events"]
+    said = [event["result"] for event in events if event["type"] == "tool.end"]
+    assert asked == ["plugin_install", "lactea_do", "lactea_open"]  # not trusted: each use asks
+    assert "def look(ctx, place)" in said[0] and "the app Books on Lactea" in said[1] and "not trusted yet" in said[1]
+    assert said[2] == "Dune is on the list." and "Pages: 600" in said[3]
+    assert brain.client.lactea_open("books")["blocks"][0]["items"][0]["title"] == "Dune"
+    assert {name for name in blocks.KINDS} <= set(re.findall(r"\w+", guide.split("- Blocks", 1)[1]))

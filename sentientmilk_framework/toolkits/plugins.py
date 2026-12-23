@@ -9,8 +9,8 @@ installed here is not trusted: its tools ask the user every time until the user 
 from . import ToolContext, ToolError, Toolkit, tool
 from .files import resolve
 
-UNTRUSTED = ("It is not trusted yet: each of its tools will ask the user every time it is called, until they "
-             "trust the plugin in SentientMilk's control panel (Plugins).")
+UNTRUSTED = ("It is not trusted yet: each use of it will ask the user, until they trust it in Lactea's Settings or "
+             "SentientMilk's control panel (Plugins).")
 
 
 def _tools_of(ctx: ToolContext, info: dict) -> list:
@@ -25,7 +25,8 @@ def _report(ctx: ToolContext, info: dict, done: str) -> str:
     names = _tools_of(ctx, info)
     lines = [f"{done} {info['name']} {info['version']}: " +
              (f"{len(names)} tools ({', '.join(names)}). Add them to yours with tools_load, then call them."
-              if names else "no tools.")]
+              if names else f"the app {info['app']} on Lactea: lactea_open(app={info['name']!r})." if info["app"] else
+              "no tools.")]
     if info["mcp"]:
         lines.append(f"Its MCP servers ({', '.join(info['mcp'])}) run once the user trusts it.")
     if not info["trusted"]:
@@ -39,14 +40,15 @@ def _plugin_error(exc: ValueError) -> ToolError:
 
 @tool(readonly=True)
 def plugin_list(ctx: ToolContext):
-    """The plugins SentientMilk has: each one's state, whether the user trusts it, its tools, and what is
+    """The plugins SentientMilk has: each one's state, whether the user trusts it, its tools or app, and what is
     wrong with a broken one. To make one, see plugin_install."""
     lines = []
     for info in ctx.brain.plugins.public():
         state = "broken" if info["error"] else "on" if info["enabled"] else "off"
         trust = "trusted" if info["trusted"] else "not trusted (its tools ask every time)"
         origin = "built in" if info["builtin"] else f"from {info['source'] or info['path']}"
-        lines.append(f"{info['name']} {info['version']} · {state} · {trust} · {info['tools']} tools · {origin}")
+        lines.append(f"{info['name']} {info['version']} · {state} · {trust} · " + (
+            f"the app {info['app']}" if info["app"] else f"{info['tools']} tools") + f" · {origin}")
         if info["error"]:
             lines.append(f"    {info['error']}")
     return "\n".join(lines) or "No plugins."
@@ -78,7 +80,8 @@ def plugin_install(ctx: ToolContext, folder: str):
     toolkit's name must be new (not files, shell, web, github...). Type hints give the parameters. Return
     text; raise ToolError with what to do instead. readonly=True for tools that change nothing; the others
     ask the user. Code may import the standard library, requests and the plugin's own files (from . import
-    helpers). For anything else, run an MCP server: "mcp": {"servers": {"moon": {"command": "npx", "args":
+    helpers). An app with screens for your device, Lactea: how to write one is lactea_open(app="notes",
+    place="guide/apps"). For anything else, run an MCP server: "mcp": {"servers": {"moon": {"command": "npx", "args":
     ["-y", "some-server"]}}} in plugin.json; it runs once the user trusts the plugin. After changing the
     files, call plugin_reload."""
     path = resolve(ctx, folder)
