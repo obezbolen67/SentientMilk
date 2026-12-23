@@ -3,6 +3,10 @@
 New here: she chooses between ideas, any number of them, and looks at each on its own. For each idea the hippocampus
 also brings back what came of it when she did something like it before, as rats at a fork run through each way in turn
 (Johnson and Redish 2007). What makes two moments, or two deeds, alike is learned.
+
+And it brings back what came of being with whoever is here, whatever it was about: a part of it, CA2, is needed to know
+someone again (Hitti and Siegelbaum 2014). Searching only for moments that sound alike she never learned who is who, though
+she used it at once when it was shown to her (2026-12-23).
 """
 
 import torch
@@ -61,10 +65,16 @@ class _Words:
 
     def comes(self, obs):
         """She tries to foresee how she will be, what will have happened and what they will say."""
+        return torch.cat([obs[..., :PLAIN], self.text(obs, "they") * self.dim ** 0.5], -1)
+
+    def came(self, obs):
+        """The same as it was sensed."""
         return torch.cat([obs[..., :PLAIN], self.text(obs, "they")], -1)
 
     def level(self, each):
-        return each[..., :PLAIN].mean(-1) + 0.1 * each[..., PLAIN:].mean(-1)
+        """What people do counts most. Their exact words can hardly be foreseen, and made seven eighths of every surprise:
+        what differs from person to person was lost in it (2026-12-22)."""
+        return each[..., SENSED["facts"]].mean(-1) + 0.3 * each[..., :PLAIN].mean(-1) + 0.02 * each[..., PLAIN:].mean(-1)
 
     def guessed(self, regions, obs):
         return self.guess(torch.cat([regions, self.did(obs)], 1)).view(-1, GUESSERS, PLAIN + self.dim)
@@ -75,11 +85,16 @@ class Brain(_Words, toy.Brain):
         texts = len(TEXTS) * dim
         super().__init__(PLAIN + texts, OPTIONS, units)
         self._speaks(dim, units)
-        self.is_word.zero_()  # real sentences reach her senses: what words mean is knowledge, not a feeling
-        self.on = torch.ones(5)  # the last: memory of each idea
+        # Real sentences reach her senses: what words mean is knowledge, not a feeling. Who it is reaches only her memory:
+        # with a way of its own, chance wiring gave every stranger a feeling from birth, stronger than what she learned
+        self.is_word.zero_()
+        self.is_word[SENSED["who"]] = 1.0
+        self.on = torch.ones(6)  # the last two: memory of each idea, memory of each person
         self.senses = Both(texts, 3 * units, extra=1)
         self.alike, self.done = Both(texts, LIKENESS, bias=False), nn.Linear(self.option, LIKENESS, bias=False)
-        self.recalled = Both(texts, 3 * units)
+        self.recalled, self.known = Both(texts, 3 * units), Both(texts, 3 * units)
+        # how alike two must be to be the same person, and how much more the latest counts than what is long ago
+        self.same, self.lately = nn.Parameter(torch.tensor(2.0)), nn.Parameter(torch.tensor(1.0))
         self.worth = Each(units, self.option, PLAIN + dim, len(SPANS))
         self.choose = Each(2 * units, self.option, PLAIN + dim, 1)
         nn.init.zeros_(self.choose.out.weight)
@@ -121,8 +136,22 @@ class Brain(_Words, toy.Brain):
         weigh = torch.softmax(weigh.masked_fill(~there, -1e9), 2) * there
         old = stored.shape[1] - 1
         back = weigh[:, :, :old] @ stored[:, 1:] + weigh[:, :, old:] @ new
-        return back[:, 0] * self.on[2], {"stored": stored, "new": new, "keys": keys, "stamp": stamp, "options": s["options"],
-                                         "came": self.comes(back[:, 1:]) * self.on[2] * self.on[4]}
+        person = self._person(stored, new, obs, stamp, old)
+        return back[:, 0] * self.on[2], {"person": person * self.on[2] * self.on[5], "stored": stored, "new": new, "keys": keys, "stamp": stamp, "options": s["options"],
+                                         "came": self.came(back[:, 1:]) * self.on[2] * self.on[4]}
+
+    def _comes_back(self, back, memory):
+        return self.recalled(self._wordless(back)) + self.known(self._wordless(memory["person"]))
+
+    def _person(self, stored, new, obs, stamp, old):
+        """What came of the moments with whoever is here now: nothing when nobody is, or for someone new."""
+        who = SENSED["who"]
+        met = F.normalize(torch.cat([stored[:, :-1, who], stored[:, -1:, who], new[:, :-1, who]], 1), dim=2)
+        ago = torch.arange(met.shape[1] - 1, -1, -1, device=obs.device) / MOMENTS
+        alike = (met @ F.normalize(obs[:, who], dim=1)[:, :, None])[:, :, 0]
+        there = (stamp > 0) & (alike > 0.5)  # someone else is no less someone else for having been here often
+        weigh = torch.softmax((4.0 * self.same * alike - self.lately * ago).masked_fill(~there, -1e9), 1) * there
+        return (weigh[:, None, :old] @ stored[:, 1:] + weigh[:, None, old:] @ new)[:, 0]
 
     def _decide(self, h, weigh, memory):
         told = memory["options"], memory["came"]
@@ -134,7 +163,7 @@ class Brain(_Words, toy.Brain):
         if "new" in state and state["new"].shape[1] >= ROUND and not torch.is_grad_enabled():
             state = self.keep(state)
         state, out = super().forward({**state, "options": options}, obs, reward, hours, fresh, allowed, chart, hold)
-        return {k: v for k, v in state.items() if k not in ("options", "came")}, out
+        return {k: v for k, v in state.items() if k not in ("options", "came", "person")}, out
 
 
 class Plain(_Words, toy._Net):
@@ -163,7 +192,7 @@ class Plain(_Words, toy._Net):
 
 def make(kind, dim, units=UNITS):
     """``brain``, ``plain`` (as many connections as the brain), or a brain without a part: ``brain-receptors``,
-    ``brain-fast``, ``brain-memory``, ``brain-ideas`` (it does not remember for each idea what came of the like)."""
+    ``brain-fast``, ``brain-memory``, ``brain-people`` (it does not search by person), ``brain-ideas`` (it does not remember for each idea what came of the like)."""
     brain = Brain(dim, units)
     if kind == "plain":
         width = units
@@ -171,7 +200,7 @@ def make(kind, dim, units=UNITS):
             width += 32
         return Plain(dim, width)
     without = kind.partition("-")[2]
-    assert without in ("", "receptors", "fast", "memory", "ideas")
-    for i, part in enumerate(("receptors", "fast", "memory", None, "ideas")):
+    assert without in ("", "receptors", "fast", "memory", "ideas", "people")
+    for i, part in enumerate(("receptors", "fast", "memory", None, "ideas", "people")):
         brain.on[i] = without != part
     return brain

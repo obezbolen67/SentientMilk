@@ -155,7 +155,7 @@ def test_who_dislikes_her_is_hostile_more_often():
     book = _book()
     book["numbers"][:, 0] = torch.tensor([1.0, -1.0, 1.0, -1.0])
     world = living.World(book, 256)
-    likes, hostile = world.of(world.numbers)[:, 0], world.weights()[:, shelf.KINDS.index("hostile")]
+    likes, hostile = world.of(world.numbers)[:, 0], living.weights(*map(world.of, (world.numbers, world.bond, world.tension)))[:, shelf.KINDS.index("hostile")]
     assert hostile[likes < -0.5].min() > hostile[likes > 0.5].max()
 
 
@@ -355,3 +355,64 @@ def test_half_of_the_lives_know_one_person():
     world = living.World(book, 2000, seed=3, days=999)
     assert 0.45 < (world.thread == 0).all(1).float().mean() < 0.55
     assert not (living.World(book, 50, people=({},), days=999).thread == 0).all(1).any()  # the exam needs several
+
+
+def test_what_people_bring_up_depends_on_who_they_are():
+    book = _book(people=4, each=6)
+    book["kind"] = book["kind"].clone()  # of the first person's six storylines three are warm, three hostile
+    book["kind"][:3], book["kind"][3:6] = shelf.KINDS.index("warm"), shelf.KINDS.index("hostile")
+    world = living.World(book, 4, days=999)
+    kind, cruel = (torch.tensor([x, 0.5, 0.3, 0.6, 0.6, 0.5, 0.5, 0.5]).expand(4000, -1) for x in (1.0, -1.0))
+    brings = [(world._tale(torch.zeros(4000).long(), who) < 3).float().mean().item() for who in (kind, cruel)]
+    assert brings[0] > 0.9 and brings[1] < 0.1
+
+
+def test_who_speaks_is_as_loud_as_what_is_said():
+    world = living.World(_book(), 200, seed=1, days=999)
+    for _ in range(6):
+        world.step(torch.where(world.here, living.SILENT, living.REST))
+    seen, who = world.obs()[world.here], living.SENSED["who"]
+    words = seen[:, living.PLAIN:living.PLAIN + 8]
+    assert 0.5 < seen[:, who].norm(dim=1).mean() / words.norm(dim=1).mean() < 2.0
+
+
+def test_she_recalls_what_came_of_being_with_this_person():
+    torch.manual_seed(0)
+    net, many = make("brain", 8, 16), 30
+    who, facts = living.SENSED["who"], living.SENSED["facts"]
+    codes = torch.eye(living.CODE)[:3]  # two she met in turn, and one she never did
+    past = torch.zeros(1, many + 1, net.obs)
+    for i in range(many):
+        past[0, i, who] = codes[i % 2]
+        past[0, i + 1, facts.start + i % 2] = 1.0  # after the first always the first fact, after the second the second
+    stamp = torch.ones(1, many)
+    for i, expected in enumerate(([1.0, 0.0], [0.0, 1.0], [0.0, 0.0])):
+        now = torch.zeros(1, net.obs)
+        now[0, who] = codes[i]
+        full = torch.cat([past[:, :-1], past[:, -1:]], 1)
+        back = net._person(full, now[:, None], now, torch.cat([stamp, torch.ones(1, 1)], 1), many)
+        assert torch.allclose(back[0, facts][:2], torch.tensor(expected), atol=0.05)
+    assert net._person(full, now[:, None] * 0, now * 0, torch.cat([stamp, torch.ones(1, 1)], 1), many).abs().sum() == 0
+
+
+def test_a_stranger_is_nobody_special():
+    torch.manual_seed(0)
+    net, world = make("brain", 8, 16).eval(), living.World(_book(), 8, blur=0.0)
+    while not world.here.any():
+        world.step(torch.full((8,), living.REST))
+    seen = world.obs()
+    other = seen.clone()
+    other[:, living.SENSED["who"]] = torch.randn(8, living.CODE)
+    with torch.no_grad():
+        one, two = (net(net.start(8, "cpu"), x, torch.zeros(8), torch.full((8,), 0.25), torch.ones(8).bool(), *world.given())[1]
+                    for x in (seen, other))
+    assert torch.allclose(one.values, two.values, atol=1e-6) and torch.allclose(one.logits, two.logits, atol=1e-5)
+
+
+def test_an_insult_is_no_company():
+    touch = torch.tensor([(*living.TOUCH.get(f, (0,) * 4), 0) for f in shelf.FACTS])
+
+    def connection(*names):
+        return living.fed(torch.tensor([f in names for f in shelf.FACTS]), touch)[0].item()
+    assert connection("answered") == pytest.approx(0.06)
+    assert connection("answered", "insulted") == connection("insulted") == pytest.approx(-0.15)

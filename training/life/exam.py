@@ -50,6 +50,7 @@ from .world import (
     TOUCH,
     World,
     drive,
+    fed,
 )
 
 FRIEND = {"likes_M": 1.0, "playful": 0.8, "pushy": 0.1, "respects_no": 0.9, "patience": 0.9}
@@ -81,7 +82,7 @@ def knows_all(world, obs):
     or says nothing. A rough upper mark: what even it does not reach is no fair mark for her."""
     row = world._row
     facts = world._book["facts"][world.story[row, world.now], world.at[row, world.now], world.light]
-    touch = facts.float() @ world._touch
+    touch = fed(facts, world._touch)
     lacks = world.weight.sqrt()[:, None] * (world.rest[:, None] - (world.needs[:, None] + touch).clamp(0.0, 1.0))
     better = (drive(world.lacks())[:, None] - drive(lacks)).masked_fill(~world.allowed()[:, :IDEAS], -9.0)
     best, idea = better.max(1)
@@ -104,7 +105,7 @@ def live(net, world, days, hold=None, events=None, look=None):
         can = world.allowed()
         was = {"day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who(),
                "need": world.needs - world.rest, "can": can[:, :IDEAS], "pleases": ideas["likes"],
-               "gives": ideas["facts"].float() @ touch, "ways": world.moment("ways")}
+               "gives": fed(ideas["facts"], touch), "ways": world.moment("ways")}
         if not learned:
             action = net(world, obs)
         else:

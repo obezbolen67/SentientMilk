@@ -197,6 +197,10 @@ class Brain(_Net):
         weigh = torch.softmax(weigh.masked_fill(~there, -1e9), 1) * there
         return (weigh[:, :, None] * after).sum(1) * self.on[2], {"moment": obs, "stored": stored, "stamp": stamp}
 
+    def _comes_back(self, back, memory):
+        """What memory tells the hippocampus. ``memory``: what ``_remember`` gave besides."""
+        return self.recalled(self._wordless(back))
+
     def _wordless(self, obs):
         """Which word it was reaches only her memory: a word she never lived through means nothing, and what it comes
         to mean is what followed it. With a way of its own, chance wiring gave each word a feeling from birth."""
@@ -264,7 +268,7 @@ class Brain(_Net):
             torch.cat([self._wordless(obs), hours[:, None] / 8.0], 1)).view(-1, 3, units)
         outer[:, :, REGIONS.index(BODY)] = self.body(body).view(-1, 3, units)
         back, memory = self._remember(s, obs, levels)
-        outer[:, :, REGIONS.index(MEMORY)] = self.recalled(self._wordless(back)).view(-1, 3, units)
+        outer[:, :, REGIONS.index(MEMORY)] = self._comes_back(back, memory).view(-1, 3, units)
         outer = outer.flatten(2)
         wired, quick = self.wired(), self.fast_strength * s["fast"] * self.on[1]
         listens, gain, h = torch.exp(listens), torch.exp(gain), old
