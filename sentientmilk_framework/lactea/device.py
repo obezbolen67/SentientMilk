@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Union
 from .. import guides
 from ..scheduler import parse_when
 from ..toolkits import ToolError, ToolResult
-from . import HER, HOME, ITSELF, USER, Action, App, AppContext, Records, Screen, blocks
+from . import HER, HOME, ITSELF, USER, Action, App, AppContext, Login, Records, Screen, blocks
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +212,17 @@ class Device:
             raise ToolError(f"The app {ctx.app.title} failed at {what} ({type(exc).__name__}: {exc}). The fault is in the "
                             "app, not in your call.")
 
+    def logins(self) -> List[Login]:
+        """Every login her apps keep, for her browser to type."""
+        found = []
+        for name, app in self.apps().items():
+            if app.logins:
+                try:
+                    found += app.logins(self.context(name))
+                except Exception:
+                    logger.exception("The app %s failed at its logins", name)
+        return found
+
     # ============== Notifications ==============
 
     def important(self, app: str, kind: str) -> bool:
@@ -265,7 +276,8 @@ class Device:
             return None
         now, payload = time.time(), schedule["payload"]
         return {"app": app.name, "kind": made["kind"], "title": payload["title"], "text": payload["text"],
-                "place": made.get("place", "").replace("{id}", str(schedule["id"])), "session": payload["session"], "important": 0, "at": now, "due": now}
+                "place": made.get("place", "").replace("{id}", str(schedule["id"])), "session": payload["session"], "important": 0,
+                "at": now, "due": now}
 
     def notifications(self) -> List[dict]:
         return self.store.device_notifications()

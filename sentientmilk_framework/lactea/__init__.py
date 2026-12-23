@@ -21,6 +21,7 @@ by name: what is here is all an app has with it.
 
 import re
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
@@ -65,6 +66,43 @@ class Kind:
 
 
 @dataclass
+class Login:
+    """A sign-in an app keeps, for her browser. ``password`` gives it at the moment it is typed: she never reads it."""
+    name: str
+    site: str  # as site_address gives it
+    username: str
+    password: Callable[[], str]
+
+    def on(self, origin: str) -> bool:
+        """Whether a field on a page of this origin may have it: the site itself or a part of it (accounts.example.com)."""
+        page, own = _address(origin), _address(self.site)
+        return bool(page and own) and page[0] == own[0] and page[2] == own[2] and \
+            (page[1] == own[1] or page[1].endswith("." + own[1]))
+
+
+def _address(site: str) -> Optional[tuple]:
+    """(scheme, host, port or None for the scheme's own) of a web address or a site, https unless it says otherwise."""
+    try:
+        parts = urllib.parse.urlsplit(site if "://" in site else f"https://{site}")
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("https", "http") or not parts.hostname:
+        return None
+    return parts.scheme, parts.hostname, None if port == {"https": 443, "http": 80}[parts.scheme] else port
+
+
+def site_address(site: str) -> str:
+    """A site as a login keeps it: example.com, without its path and www. ValueError when it is none (a bare "com" would
+    be every site that ends so)."""
+    found = _address(site.strip().lower())
+    host = found[1].removeprefix("www.") if found else ""
+    if not re.fullmatch(r"(?:[\w-]+\.)+[\w-]+|localhost", host):
+        raise ValueError(f"{site!r} is not a site: write it as example.com")
+    return ("http://" if found[0] == "http" else "") + host + (f":{found[2]}" if found[2] else "")
+
+
+@dataclass
 class App:
     title: str
     icon: str  # one of the window's icons, by name; one it has not draws the title's first letter
@@ -77,6 +115,8 @@ class App:
     every: float = 0
     # what it wants to hear of on the device: {event: f(ctx, data)}
     hears: Dict[str, Callable] = field(default_factory=dict)
+    # the logins it keeps: ``logins(ctx)`` returns a list of Login. Her browser types them, each on its own site only
+    logins: Optional[Callable] = None
     guide: str = ""  # how to use it, for her: comes with her tools, under its line; a note the user can change
     name: str = ""  # its plugin's: set as it loads
 
@@ -96,6 +136,8 @@ class App:
             raise ValueError(f"{HOME} is the device's own name: give the app another one")
         if self.check is not None and not (callable(self.check) and self.every > 0):
             raise ValueError(f"the app {self.name}: check is a function, and every says how many seconds apart")
+        if self.logins is not None and not callable(self.logins):
+            raise ValueError(f"the app {self.name}: logins must be a function")
         if not all(callable(hears) for hears in self.hears.values()):
             raise ValueError(f"the app {self.name}: hears must map events to functions")
 

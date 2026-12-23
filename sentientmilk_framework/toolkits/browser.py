@@ -29,6 +29,9 @@ STEP = {
                                                     "this field in browser_secrets. It goes into the field unseen; "
                                                     "each value types once. auth: the password the user typed for "
                                                     "Chrome's sign-in box."},
+        "login": {"type": "string", "description": "fill, in place of text: a login your device keeps (Keys), by its name. "
+                                                   "The password goes in unseen."},
+        "part": {"type": "string", "enum": ["username", "password"], "description": "With login: which part of it."},
         "user": {"type": "string", "description": "auth: the name of the username the user typed for Chrome's sign-in "
                                                   "box (browser_secrets, target auth.username)."},
         "to": {"type": "string", "description": "drag: where it ends (an id or \"x,y\")."},

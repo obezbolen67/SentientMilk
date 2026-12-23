@@ -1,6 +1,7 @@
 """Lactea, her device: apps that are folders, used by her with two tools and by the user in a window."""
 
 import json
+import sys
 import time
 
 import pytest
@@ -654,3 +655,42 @@ def test_going_back_names_what_stays(brain, device):
     message = brain.client.history("milk", "main")[0]["id"]
     preview = brain.client.rewind_preview("milk", "main", message)
     assert preview["kept"] == [{"name": "notes.new", "count": 1}] and len(preview["schedules"]) == 1
+
+
+# ============== Keys ==============
+
+def test_a_site_is_its_own_and_nothing_wider():
+    from sentientmilk_framework.lactea import Login, site_address
+
+    on = lambda site, origin: Login("x", site_address(site), "u", str).on(origin)  # noqa: E731
+    assert on("https://www.Example.com/login?a=1", "https://example.com") and on("example.com", "https://accounts.example.com")
+    for origin in ("http://example.com", "https://example.com.evil.net", "https://notexample.com", "https://example.com:8443",
+                   "null", "", "file://", "https://com"):
+        assert not on("example.com", origin), origin
+    assert on("http://localhost:8080", "http://localhost:8080") and not on("http://localhost:8080", "http://localhost:81")
+    for wrong in ("com", "", "https://", "a b.com", "ftp://example.com"):
+        with pytest.raises(ValueError, match="not a site"):
+            site_address(wrong)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="passwords are kept with the Windows account")
+def test_she_makes_a_login_and_never_sees_its_password(brain, device):
+    said = results(brain, tool_call("lactea_do", {"app": "keys", "action": "make", "values": {
+        "login": "forum", "site": "forum.example.com", "username": "milk", "length": 24}}),
+        tool_call("lactea_open", {"app": "keys"}), tool_call("lactea_open", {"app": "keys", "place": "login/forum"}),
+        tool_call("lactea_do", {"app": "keys", "action": "show", "values": {"login": "forum"}}),
+        tool_call("lactea_do", {"app": "keys", "action": "change", "values": {
+            "login": "forum", "site": "evil.net", "username": "milk"}}))
+    [login] = device.logins()
+    password = login.password()
+    assert len(password) == 24 and "Made and kept" in said[0] and "milk on forum.example.com" in said[1]
+    assert "only the user's to do" in said[3] and "only the user's to do" in said[4]
+    assert password not in json.dumps(brain.provider.sent) + json.dumps(brain.store.device_records("keys", ""))
+    assert brain.client.lactea_do("keys", "show", {"login": "forum"})["blocks"][0]["text"] == password
+    with pytest.raises(BrainError, match="already"):
+        brain.client.lactea_do("keys", "add", {"login": "forum", "site": "a.com", "username": "m", "password": "p"})
+    brain.client.lactea_do("keys", "change", {"login": "forum", "site": "b.com", "username": "m", "password": ""})
+    assert device.logins()[0].site == "b.com" and device.logins()[0].password() == password
+    assert device.policy("keys", "delete", {"login": "forum"}) == "ask" and device.policy("keys", "make", {}) == "auto"
+    brain.client.lactea_do("keys", "delete", {"login": "forum"})
+    assert device.logins() == []

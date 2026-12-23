@@ -60,7 +60,8 @@ An app declares, as data:
   cards the chat draws already; new ones are rows that open something, fields to fill, toggles, buttons and a month;
 - its **kinds of notification** (section 5);
 - optionally a **check** that runs every so often in the background (below);
-- optionally what it **listens to** on the device, such as "she received a picture".
+- optionally what it **listens to** on the device, such as "she received a picture";
+- optionally the **logins** it keeps, for her browser to type.
 
 Each app gets its own storage, which other apps cannot see.
 
@@ -86,7 +87,8 @@ another chat, as before.
 only copy. Each still comes to her with its tool, so she need not look it up. Only the user edits a guide, with a button
 to restore the original (my call: she could otherwise break her own tools); beside it she writes notes of her own.
 
-**Keys (my call, accepted).** Encrypted with the Windows account. She sees names and sites, never the password. In the
+**Keys (my call, accepted).** Encrypted with the Windows account. She sees names, sites and usernames, never the password;
+the user can read it in the window. In the
 browser she fills one by name, and only on the site it belongs to. For a new account she can have one made, so
 no password has to appear in a chat.
 

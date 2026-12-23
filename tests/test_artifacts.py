@@ -71,7 +71,9 @@ class Shop(BaseHTTPRequestHandler):
                 self.end_headers()
                 return self.wfile.write(b"<!doctype html><title>No</title><h1>Not signed in</h1>")
         body = {"/checkout": CHECKOUT, "/other": OTHER, "/private": f"<!doctype html><title>Office</title>"
-                f"<h1>Welcome, {OFFICE[0]}</h1>"}.get(path) or (cart_page() if path == "/cart" else None)
+                f"<h1>Welcome, {OFFICE[0]}</h1>", "/signin": SIGNIN,
+                "/framed": f"<!doctype html><title>Framed</title><h1>Partner</h1><iframe src='{self.path.partition('?')[2]}' "
+                           "width=600 height=400></iframe>"}.get(path) or (cart_page() if path == "/cart" else None)
         if body is None:
             self.send_response(404)
             return self.end_headers()
@@ -436,3 +438,59 @@ def test_chrome_sign_in_box_is_answered_with_what_the_user_typed(web, site, capl
     assert "Chrome's sign-in box for 127.0.0.1:" in shown and "is theirs to answer there" in shown
     assert not tab.auth and tab.handed  # Chrome's own box now, until the tab's next page
     assert "closed" in kit.browser_act.func(later, [{"action": "close"}])
+
+
+# ============== Logins her device keeps (Keys) ==============
+
+SIGNIN = """<!doctype html><title>Sign in</title><h1>Sign in</h1>
+<label>E-mail <input id=mail></label><label>Password <input id=pass type=password></label>
+<label>Comment <input id=comment></label><button onclick="echo.textContent = 'You wrote ' + pass.value">Go</button><p id=echo>-</p>"""
+KEPT = "Correct-Horse-77-battery"
+
+
+def keep_login(web, name, address):
+    web.client.lactea_do("keys", "add", {"login": name, "site": address, "username": "milk@example.com", "password": KEPT})
+
+
+def test_a_login_is_typed_unseen_and_only_on_its_site(web, site, caplog):
+    caplog.set_level(logging.DEBUG)
+    keep_login(web, "dairy", site)  # http://127.0.0.1:port
+    ctx = context(web, "keys")
+    page = kit.browser_open.func(ctx, site + "/signin")
+    assert "keeps a login for this site: dairy (milk@example.com)" in page
+    mail, word, comment = ids(page, '"E-mail"'), ids(page, '"Password"'), ids(page, '"Comment"')
+    fill = lambda target, part, login="dairy": {"action": "fill", "target": target, "login": login, "part": part}  # noqa: E731
+    said = kit.browser_act.func(ctx, [fill(mail, "username"), fill(word, "password"), {"action": "click", "target": ids(page, '"Go"')}])
+    assert f"fill {word} (login dairy, password): done" in said and "You wrote [the user's dairy password]" in said, said
+    assert page_says(web, "keys", "[mail.value, pass.value].join(' ')") == f"milk@example.com {KEPT}"
+    assert "not to see" in kit.browser_act.func(ctx, [{"action": "save", "text": "page.html"}])
+    assert "not a password's field" in kit.browser_act.func(ctx, [fill(comment, "password")])
+    assert "keeps no login 'other'" in kit.browser_act.func(ctx, [fill(word, "password", "other")])
+    assert page_says(web, "keys", "comment.value") == ""
+    elsewhere = site.replace("127.0.0.1", "localhost")  # a look-alike: the same page at another address
+    page = kit.browser_open.func(ctx, elsewhere + "/signin")
+    assert "keeps a login" not in page and "This page asks for a password" in page
+    word = ids(page, '"Password"')
+    assert "dairy is for http://127.0.0.1" in kit.browser_act.func(ctx, [fill(word, "password")])
+    assert "dairy is for http://127.0.0.1" in kit.browser_act.func(ctx, [fill(ids(page, '"E-mail"'), "username")])
+    assert page_says(web, "keys", "mail.value + pass.value") == ""
+    assert KEPT not in said + page + caplog.text
+    kept = [path for path in web.home.rglob("*") if path.is_file() and path.suffix != ".lock"]
+    assert any(path.name == "brain.sqlite3" for path in kept)
+    for path in kept:
+        try:
+            assert KEPT.encode() not in path.read_bytes(), path
+        except PermissionError:  # held whole by the running brain: its lock
+            assert path.stat().st_size < 100, path
+
+
+def test_a_login_goes_by_the_fields_own_frame(web, site):
+    """Its site's page shows a frame of another site, and another site shows a frame of its site."""
+    other = site.replace("127.0.0.1", "localhost")
+    keep_login(web, "mine", site)
+    for session, top, inner, typed in (("frame1", site, other, False), ("frame2", other, site, True)):
+        ctx = context(web, session)
+        page = kit.browser_open.func(ctx, f"{top}/framed?{inner}/signin")
+        word = ids(page, '"Password"')
+        said = kit.browser_act.func(ctx, [{"action": "fill", "target": word, "login": "mine", "part": "password"}])
+        assert ("(login mine, password): done" in said) is typed and ("mine is for" in said) is not typed, said

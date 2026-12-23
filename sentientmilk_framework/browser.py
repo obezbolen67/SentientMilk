@@ -61,6 +61,9 @@ ASKS = ("(This page asks for a password. If the user gave you one, or told you t
         "what you were asked for is behind it, and your next step is show, then your reply: ask them to sign in there, or "
         "whether you may make an account of your own. The site's other addresses, its source and its requests are no way "
         "in: leave them.)")
+KEPT = ("(This page asks for a password, and your device keeps a login for this site: {kept}. Fill it in with the steps "
+        "{{\"action\": \"fill\", \"target\": ..., \"login\": \"<its name>\", \"part\": \"username\"}} and the same with part "
+        "\"password\".)")
 SCRIPT = 60.0  # s a script of hers may run
 WHOLE_TAB = ("close", "show")  # steps for a tab, not for what is in it
 SIGN_IN = {"auth.username": "username", "auth.password": "password"}  # browser_secrets' targets in a sign-in box
@@ -104,7 +107,7 @@ PAYING = ("{what} pays: you press it only for an order the user approved in this
           "press it.")
 UNAPPROVED = ("{what} pays, but this page does not show the order the user approved (it changed, or it is another "
               "page): show them the order on this page with browser_review again.")
-HOLDS = ("not while this page holds what the user typed for you ({names}): a {what} could show it. Go on with "
+HOLDS = ("not while this page holds what you are not to see ({names}): a {what} could show it. Go on with "
          "browser_view (text), or once the page moved on.")
 SECRET_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 SCRUBBED = 6  # letters and digits a typed value has at least to be searched for in replies (shorter ones match too much)
@@ -1338,12 +1341,15 @@ class Browser:
         other = self._tabs_line(tab.owner, besides=tab)
         return "\n".join(lines + ([other] if other else []))
 
-    @staticmethod
-    def _asks(tab: Tab, data: dict) -> List[str]:
-        """That a page asks for a password, and whose that is: once for each page, when it first does."""
+    def _asks(self, tab: Tab, data: dict) -> List[str]:
+        """That a page asks for a password, and whose that is (a login her device keeps for it comes first): once for
+        each page, when it first does."""
         if not data.get("asks") or tab.asked == tab.document:
             return []
         tab.asked = tab.document
+        kept = [login for login in self.brain.device.logins() if login.on(origin_of(tab.url))]
+        if kept:
+            return [KEPT.format(kept=", ".join(f"{login.name} ({login.username})" for login in kept))]
         return [ASKS]
 
     def _changes(self, tab: Tab, document: int, data: dict) -> tuple:
@@ -1539,6 +1545,8 @@ class Browser:
                 secret = step.get("secret") if action == "fill" else None
                 if secret is not None:  # what it typed is never said: only where, and whose name
                     said = f"{number}. fill {target} (secret {str(secret).strip().lower()})"
+                if action == "fill" and step.get("login") is not None:
+                    said = f"{number}. fill {target} (login {step['login']}, {step.get('part')})"
                 if action == "auth":  # nor what it signed in with
                     said = f"{number}. auth"
                 rest = f"Steps {number + 1}-{len(steps)} did not run" if number < len(steps) else ""
@@ -1594,7 +1602,7 @@ class Browser:
             lines = self._head(page) + notes + ([words] if words else []) + self._asks(page, data) + painted
             images = []
             if picture and page.holds():
-                lines.append("(No picture: this page holds what the user typed for you, which a picture could show.)")
+                lines.append("(No picture: this page holds what you are not to see, which a picture could show.)")
             elif picture:
                 image, caption = self._picture(page)
                 lines.append(caption)
@@ -1886,18 +1894,50 @@ class Browser:
             if now != bound["signature"]:
                 raise ToolError("not typed: page changed (the field is another one now)")
             value = secret.reveal()
-            typed = self._page_call(tab, frame, "fillSecret", element, name, value) or {}
-            if typed.get("error"):
-                raise ToolError(f"not typed: {typed['error']}")
-            if len(_plain(value)[0]) >= SCRUBBED:
-                tab.marks[name] = Mark(value)
+            note = self._type_unseen(tab, frame, element, name, value)
             del value
         except ToolError as exc:
             self.brain.artifacts.used(secret, str(exc))
             raise
         self.brain.artifacts.used(secret)  # gone: zeroed
+        return note
+
+    def _type_unseen(self, tab: Tab, frame: Optional[Frame], element: str, name: str, value: str) -> str:
+        """``value`` into a field without her seeing it: from then on replies show ``name`` where the page echoes it, and
+        no picture, script or copy is made while the page holds it."""
+        typed = self._page_call(tab, frame, "fillSecret", element, name, value) or {}
+        if typed.get("error"):
+            raise ToolError(f"not typed: {typed['error']}")
+        if len(_plain(value)[0]) >= SCRUBBED:
+            tab.marks[name] = Mark(value)
         tab.typed = (tab.document, tab.holds() | {name})
         return "the page shows it in its own way" if typed.get("reshaped") else ""
+
+    def _fill_login(self, tab: Tab, target, name, part) -> str:
+        """A part of a login her device keeps, only into a field that is itself on the login's site, whatever page
+        shows it; its password only into a password's field, where the page does not show it."""
+        logins = self.brain.device.logins()
+        login = next((login for login in logins if login.name == name), None)
+        if login is None:
+            raise ToolError(f"not typed: your device keeps no login {name!r}. It has: "
+                            f"{', '.join(login.name for login in logins) or 'none'}.")
+        if part not in ("username", "password"):
+            raise ToolError("not typed: part is username or password")
+        place = self._point(tab, target)
+        if place.get("point") or not place.get("editable"):
+            raise ToolError(f"not typed: {target} ({place['label']}) is not a field to type into")
+        frame = self._world_of(tab, target)
+        field = self._eval(tab, f"__milk.signature({_id(target)})", frame=frame)
+        if not field:
+            raise ToolError("not typed: page changed (the field is not there now)")
+        if not login.on(field["origin"]):
+            raise ToolError(f"not typed: {name} is for {login.site}, and this field is on {field['origin']}. Another site that "
+                            "asks for it may be a trap: tell the user.")
+        if part == "username":
+            return self._fill(tab, _id(target), place, login.username)
+        if field["type"] != "password":
+            raise ToolError(f"not typed: {target} ({place['label']}) is not a password's field: it would show it")
+        return self._type_unseen(tab, frame, _id(target), f"{name} password", login.password())
 
     def review(self, ctx, order: dict, tab: str = "") -> str:
         """An order as the page says it, for the user to approve or reject before they pay (artifacts.py)."""
@@ -2094,6 +2134,9 @@ class Browser:
         if step.get("secret") is not None and action != "auth" and (action != "fill" or text is not None):
             raise ToolError("secret goes with fill only, in place of text: {\"action\": \"fill\", \"target\": \"e14\", "
                             "\"secret\": \"card_number\"} (and with auth, for Chrome's sign-in box).")
+        if step.get("login") is not None and (action != "fill" or text is not None or step.get("secret") is not None):
+            raise ToolError("login goes with fill only, in place of text: {\"action\": \"fill\", \"target\": \"e14\", "
+                            "\"login\": \"github\", \"part\": \"username\"}.")
         text = "" if text is None else str(text)
         document = tab.document
         note = ""
@@ -2101,6 +2144,8 @@ class Browser:
             note = self._sign_in(ctx, tab, step)
         elif action == "fill" and step.get("secret") is not None:
             note = self._fill_secret(ctx, tab, target, step["secret"])
+        elif action == "fill" and step.get("login") is not None:
+            note = self._fill_login(tab, target, str(step["login"]), step.get("part"))
         elif action == "click":
             place = self._point(tab, target)
             self._paying(ctx, tab, place["label"])
