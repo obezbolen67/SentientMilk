@@ -172,3 +172,30 @@ So knowing people pays when there is someone to choose, and half of the lives he
 **She does use whom she knows.** Among a friend, someone cruel and someone ordinary, lives in which nobody has the same face
 twice (`faces_gone`) cost the brains 12 and 14 in 100 (unsure by 2), the plain network nothing. In those lives the brains
 are also 10 to 15 in 100 nearer to rest than it.
+
+Fourth round, with needs that ask the same of everyone and one person in a quarter of the lives (two brains, two plain networks, 40
+million moments each), people never met:
+
+| | brain | plain |
+|---|---|---|
+| the same words mean more from the kind one (mark .80) | **.86 .85** | .47 .49 |
+| the same words mean more after play than after a quarrel (mark .70) | .29 .52 | **.99 1.0** |
+| four characters told apart (mark .80), by chemistry alone (mark .70) | **.99 .99, 1.0 .99** | not asked |
+| writes to the kind one, to the cruel one | .49 .52, .15 .14 | .34 .33, .33 .34 |
+| in balance over months; a character far from the middle | passed; failed, both | not asked |
+| drive | .220 .233 | .234 .235 |
+
+In the same lives, over all three sorts of stories, the brains are 5.0 in 100 nearer to rest (unsure by 1.4): 4.8 with stories they
+were trained on, 6.9 with new ones, 3.2 with people never met. It is the first round in which both know who speaks everywhere, and
+the difference is still small.
+
+**She knows who someone is, not what just happened.** After a quarrel a moment ago the plain networks expect less of the same words
+and the brains do not, in this round and in one brain of the third. That is a fault of the brain, not of the measure.
+
+### What she did matters later (2026-12-24, nothing trained in it yet)
+
+A storyline can hold a matter that stands one of three ways, by what she did. Before training in it: is remembering worth anything to
+one who only has the words? A strong language model picked the replies in her own life, 1000 beings, in 100 against the same guesses
+without knowing which applies: remembers what passed 4.6 better (unsure by 1.9), told how it stands 3.1 (1.8), sees all that
+follows 23.6 (2.4). With matters always standing at their best instead of their worst she lives 9 better. The mark was 10, so it
+is not passed: how a sentence lands is too subtle, and what she does herself has to weigh more.
