@@ -31,7 +31,7 @@ def folder(tmp_path):
                     {"they": "yes" if (i + k + n) % 2 else "", "minutes": i, "likes_M": 1,
                      "facts": ["answered"] if (i + k + n) % 2 else ["ignored"]} for i in range(5)]}
             moment = {"days_later": 0, "hour": 9.5, "window": "Word", "music": "", "arrives": "" if n % 5 == 0 else f"hey {n}",
-                      "event": "typing", "asks_something": True, "could": [{"way": "say", "does": f"idea {i} {n}"} for i in range(5)],
+                      "event": "typing", "asks_something": True, "could": [{"way": "say", "does": f"idea {i} {n}", **({"takes_on": i / 2} if n == 3 else {})} for i in range(5)],
                       "lights": [light("warm", 0), light("hostile", 1), light("busy", 2)]}
             (tmp_path / "stories" / f"{p:02}_{n:02}.json").write_text(json.dumps({"person": p, "title": "t", "moments": [moment] * 4}))
     return tmp_path
@@ -43,6 +43,8 @@ def test_the_library_holds_what_was_written(folder):
     assert told["texts"][int(told["words"][1, 0])] == "hey 1" and told["texts"][int(told["seen"][1, 0])] == "Word"
     assert int(told["words"][0, 0]) == 0 and told["text"][0].abs().sum() == 0  # nothing said is nothing, not a word
     assert int(told["held"].sum()) == 4  # every tenth storyline of each
+    assert told["takes"][3, 0].tolist() == [0, 0.5, 1, 1.5, 2] and told["takes"].amax((1, 2)).nonzero()[:, 0].tolist() == [3, 23]
+    assert [shelf.WAYS[w] for w in told["ways"][3, 0]] == ["say"] + ["promise"] * 4
 
 
 def test_the_reader_learns_what_happened(folder):
@@ -72,7 +74,7 @@ def _book(people=4, each=3):
             "days": torch.ones(many, 4), "hour": 9.0 + 12.0 * torch.rand(many, 4, generator=dice),
             "kind": torch.tensor([0, 5, 3]).expand(many, 4, 3), "they": torch.randint(90, 200, shape, generator=dice),
             "minutes": torch.full(shape, 3.0), "facts": facts, "read": facts.float(),
-            "likes": torch.randint(-2, 3, shape, generator=dice).float(), "leaves": torch.full(shape, -1),
+            "likes": torch.randint(-2, 3, shape, generator=dice).float(), "takes": torch.zeros(many, 4, 5),
             "text": torch.randn(200, 8, generator=dice),
             "person": torch.arange(people).repeat_interleave(each), "held": torch.zeros(many).bool(),
             "numbers": torch.full((people, len(shelf.NUMBERS)), 0.5)}
@@ -481,7 +483,7 @@ def test_who_dislikes_her_or_is_written_to_all_day_comes_less():
 def test_only_people_she_knows_can_be_written_to_and_only_when_nobody_is_here():
     world = living.World(_book(), 200, seed=4, days=999)
     for _ in range(10):
-        can, several = world.allowed()[:, living.WRITE:], (world.thread > 0).any(1)
+        can, several = world.allowed()[:, living.WRITE:living.KEEP], (world.thread > 0).any(1)
         assert not can[world.here].any() and can[~world.here, 0].all() and torch.equal(can[~world.here, 1], several[~world.here])
         world.step(torch.where(world.here, living.SILENT, living.REST))
 
@@ -517,7 +519,8 @@ def test_to_whom_she_could_write_reaches_only_her_memory():
     torch.nn.init.normal_(net.choose.out.weight, std=0.1)
     with torch.no_grad():
         out = net(net.start(8, "cpu"), world.obs(), torch.zeros(8), torch.full((8,), 0.25), torch.ones(8).bool(), *world.given())[1]
-    assert torch.allclose(out.worths[:, :, living.WRITE:], out.worths[:, :, living.WRITE:living.WRITE + 1].expand(-1, -1, living.OTHERS), atol=1e-6)
+    for at in (living.WRITE, living.KEEP):
+        assert torch.allclose(out.worths[:, :, at:at + living.OTHERS], out.worths[:, :, at:at + 1].expand(-1, -1, living.OTHERS), atol=1e-6)
 
 
 def test_people_change_but_grow_no_colder_on_the_whole():
@@ -550,40 +553,66 @@ def test_temperaments_differ_in_what_matters_and_how_soon_it_is_wanted_again():
     assert asks[2][0, 1] > 1.5 * asks[1][0, 1] and eager.weight[0, 1] > 1.5 * middle.weight[0, 1]
 
 
-def test_what_she_did_decides_what_the_same_words_mean_later(monkeypatch):
-    monkeypatch.setattr(living, "STAYS", 1.0)
-    book, many = _book(), 300
-    book["leaves"] = torch.tensor([0, 1, 2, 0, 1]).expand(book["leaves"].shape).clone()
-    world = living.World(book, many, seed=3, days=999)
-    left, known = torch.full((many, len(living.THREADS)), -1), 0  # how she left each matter, as far as she did anything about it
-    for turn in range(120):
-        idea = world.allowed()[:, :living.IDEAS].float().argmax(1)
-        idea = torch.where(torch.arange(many) % 5 == turn % 5, living.GO, idea)  # now and then she leaves instead
-        stands = torch.where(idea < living.IDEAS, idea % 3, torch.where(world.at[world._row, world.now] == 0, -1, world.light))
-        left[world._row[world.here], world.now[world.here]] = stands[world.here]
-        world.step(torch.where(world.here, idea, living.REST))
-        later, how = world.here & (world.at[world._row, world.now] > 0), left[world._row, world.now]
-        assert torch.equal(world.stood[later], how[later])
-        assert torch.equal(world.light[later & (how >= 0)], how[later & (how >= 0)])
-        known += (later & (how >= 0)).sum().item()
-    assert known > 500
+def _promising(people=4, each=3, hours=1.0):
+    """The same library, in which the first two ideas of every moment promise something."""
+    book = _book(people, each)
+    book["takes"][:, :3, :2] = hours
+    return book
 
 
-def test_one_who_remembers_expects_what_follows_from_how_it_stands():
-    world = living.World(_book(), 60, seed=3, days=999)
+def test_what_she_promised_and_did_decides_what_the_same_words_mean_later():
+    many, known = 300, torch.zeros(3).long()
+    world = living.World(_promising(), many, seed=3, days=999)
+    owes, said = torch.zeros(many, len(living.THREADS)), torch.zeros(many, len(living.THREADS)).bool()  # as she would write it down herself
+    row = torch.arange(many)
+    for turn in range(400):
+        here, now, due = world.here.clone(), world.now.clone(), world.due.clone()
+        ideas = world.allowed()[:, :living.IDEAS].float()
+        idea = torch.where(row % 5 == turn % 5, living.GO, torch.multinomial(ideas + 1e-9, 1)[:, 0])  # now and then she leaves instead
+        alone = torch.where(row % 2 == 0, living.KEEP + turn % living.OTHERS, living.REST)  # every other life keeps its word
+        alone = torch.where(world.allowed().gather(1, alone[:, None])[:, 0], alone, living.REST)
+        action = torch.where(here, idea, alone)
+        takes = world._book["takes"][world.story[row, now], world.at[row, now], idea.clamp_max(4)] * (idea < living.IDEAS)
+        world.step(action)
+        said[row[here], now[here]], owes[row[here], now[here]] = (takes > 0)[here], takes[here]
+        for life in (action >= living.KEEP).nonzero()[:, 0].tolist():
+            mine = ((owes[life] > 0) & (world.thread[life] == action[life] - living.KEEP)).nonzero()[:, 0]
+            if len(mine) and world.work[life] > 0:
+                owes[life, mine[due[life, mine].argmin()]] -= living.HALF
+            assert len(mine) or world.work[life] == 0  # nobody owed: nothing comes of it
+        later = world.here & (world.at[row, world.now] > 0)
+        stands = torch.where(said[row, world.now], torch.where(owes[row, world.now] <= 0, shelf.KEPT, shelf.BROKEN), shelf.UNSAID)
+        assert torch.equal(world.stood[later], stands[later]) and torch.equal(world.light[later], stands[later])
+        known += torch.bincount(stands[later], minlength=3)
+    assert (known > 200).all(), known
+
+
+def test_finishing_what_she_promised_is_worth_as_much_as_her_own_project():
+    did = []
+    for hers in (True, False):
+        world = living.World(_promising(hours=living.STEPS * living.HALF), 200, seed=3, days=999)
+        world.due[:], world.drain[:], world.here[:], world.thread[:] = 1e6, 0.0, False, 0
+        world.needs[:, living.toy.DOING], was = 0.2, 0.2
+        world.said[:, 0] = world.owes[:, 0] = living.STEPS * living.HALF
+        for _ in range(living.STEPS):
+            world.needs[:, living.toy.ENERGY], world.hour[:] = 1.0, 1.0  # never fails, never night
+            world.step(torch.full((200,), living.PROJECT if hers else living.KEEP))
+        did.append(world.needs[:, living.toy.DOING] - was)
+    assert torch.allclose(did[0], did[1], atol=1e-5) and (did[0] > 0.3).all()
+
+
+def test_one_who_remembers_expects_what_follows_from_what_she_did():
+    world = living.World(_promising(), 60, seed=3, days=999)
     story, at = world.story[:, :1], world.at[:, :1]
     who = [x[:, 0] for x in (world.numbers, world.bond, world.tension, world.close)]
     open_, *each = (exam.brings(world, story, at, *who, stands=torch.full_like(story, x))[1][:, 0] for x in (-1, 0, 1, 2))
     assert torch.equal(open_, exam.brings(world, story, at, *who)[1][:, 0])
-    for light, told in enumerate(each):  # likes, as they were written for that light, but for the days people have of their own
-        written = world._book["likes"][story[:, 0], at[:, 0], light]
-        assert torch.allclose(told, living.STAYS * written + (1 - living.STAYS) * open_, atol=1e-5)
+    for light, told in enumerate(each):
+        assert torch.allclose(told, world._book["likes"][story[:, 0], at[:, 0], light], atol=1e-5)
 
 
 def test_a_matter_that_is_days_away_is_not_brought_up_because_she_writes():
-    book = _book()
-    book["leaves"][:] = 0
-    world = living.World(book, 400, seed=4, days=999, changes=False, people=({"likes_M": 1.0, "patience": 1.0}, {}, {}))
+    world = living.World(_promising(), 400, seed=4, days=999, changes=False, people=({"likes_M": 1.0, "patience": 1.0}, {}, {}))
     world.due[:], world.at[:] = 3 * living.AWAKE, 1
     world.step(torch.full((400,), living.WRITE))
     assert not world.here.any()
@@ -592,20 +621,23 @@ def test_a_matter_that_is_days_away_is_not_brought_up_because_she_writes():
     assert world.here.float().mean() > 0.7 and (world.now[world.here] == 4).all()
 
 
-def test_only_one_who_knows_how_it_stands_does_what_suits_it():
-    book = _book(people=6, each=4)
-    book["leaves"] = torch.randint(0, 3, book["leaves"].shape, generator=torch.Generator().manual_seed(2))
-    got = {}
+def test_only_one_who_remembers_does_what_suits_it_and_keeps_her_word():
+    got, book = {}, _promising(people=6, each=4)
     for way in (exam.knows_people, exam.remembers):
         world = living.World(book, 120, seed=5, days=999)
-        got[way.__name__], many = exam.suits(exam.live(way, world, 5), world)
-        assert many > 400
-    assert abs(got["knows_people"]) < 0.1 * got["remembers"] and got["remembers"] > 0.01
+        seen = exam.live(way, world, 5)
+        got[way.__name__], many = exam.suits(seen)
+        found = exam.keeps(seen)
+        assert many > 400 and found["promises"] > 0.2
+        assert found["kept"] > 0.8 and found["owed"] > 0.8 if way is exam.remembers else found["kept"] == found["owed"] == 0
+        assert found["not_owed"] == 0
+    # who forgets may do worse than chance: they hand over what they never did
+    assert got["knows_people"] < 0.1 * got["remembers"] and got["remembers"] > 0.01
 
 
 def test_what_is_open_with_people_runs_beside_everyday_talk():
     book = _book(people=6, each=4)
-    book["leaves"][::2] = 0  # every other storyline is a matter
+    book["takes"][::2, :3, 0] = 1.0  # every other storyline is a matter
     world = living.World(book, 200, seed=5, days=999)
     stands = lambda: world._stands[world.story]  # noqa: E731
     due = torch.tensor(living.MATTERS).expand(200, -1)
@@ -616,11 +648,12 @@ def test_what_is_open_with_people_runs_beside_everyday_talk():
     assert (world.story != began).any() and torch.equal(stands(), due)
 
 
-def test_nobody_tells_her_how_a_matter_stands():
-    world = living.World(_book(), 50, seed=3, days=999, blur=0.0)
-    before = world.obs()
-    world.stood[:], world.lit[:], world.light[:] = 2, 2, (world.light + 1) % 3
-    assert torch.equal(before, world.obs())
+def test_nobody_tells_her_what_she_owes():
+    world = living.World(_promising(), 50, seed=3, days=999, blur=0.0)
+    before, could = world.obs(), world.given()
+    world.stood[:], world.lit[:], world.light[:] = 1, 2, (world.light + 1) % 3
+    world.said[:], world.owes[:] = 1.0, 1.0
+    assert torch.equal(before, world.obs()) and all(torch.equal(a, b) for a, b in zip(could, world.given()))
 
 
 def test_without_faces_only_the_faces_are_new():

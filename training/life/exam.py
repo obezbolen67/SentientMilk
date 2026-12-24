@@ -33,12 +33,13 @@ from training.toy.exam import (
 )
 from training.toy.train import EXAM_SEEDS, alone
 
-from .library import FACTS, LIGHTS, LONG, WAYS
+from .library import BROKEN, FACTS, KEPT, LIGHTS, LONG, UNSAID, WAYS
 from .train import load
 from .world import (
     CHEMICALS,
     GO,
     IDEAS,
+    KEEP,
     OPTIONS,
     OTHERS,
     OWN_WAYS,
@@ -47,7 +48,6 @@ from .world import (
     SENSED,
     SHOWN,
     SILENT,
-    STAYS,
     THINK,
     TOUCH,
     WRITE,
@@ -69,7 +69,7 @@ CHARACTERS = {
     "calm": {"chart": (1.0, 1.6, 0.5, 1.0, 1.2)},
 }
 WATCHED = 18  # days: after ten, one who knows everything was told apart 78 in 100, after 18 91
-MEETS = tuple(WAYS.index(w) for w in ("say", "work", "ask"))  # ways that take part, rather than keep away
+MEETS = tuple(WAYS.index(w) for w in ("say", "work", "ask", "promise"))  # ways that take part, rather than keep away
 CONNECTION, OWN = 0, 3
 DID = len(WAYS) + len(OWN_WAYS)  # all she can do, by the way it is done
 
@@ -106,14 +106,13 @@ def knows_all(world, obs):
 def brings(world, story, at, numbers, bond, tension, close, stands=None):
     """What every idea of some moments [lives, moments] is likely to bring with someone like this: how much better off she
     would be, and how pleased they. What lies behind the words is not known, only how likely it is. ``stands``: how the matter
-    stands between them, for one who remembers it (-1: open)."""
+    stands between them, for one who remembers what she promised and did (-1: nothing yet)."""
     book = world._book
     likely = weights(*(x[:, None] for x in (numbers, bond, tension))).expand(-1, story.shape[1], -1)
     likely = likely.gather(2, book["kind"][story, at])
     likely = likely / likely.sum(2, keepdim=True)
     if stands is not None:
-        sure = torch.nn.functional.one_hot(stands.clamp_min(0), LIGHTS).float()
-        likely = torch.where((stands >= 0)[..., None], STAYS * sure + (1.0 - STAYS) * likely, likely)
+        likely = torch.where((stands >= 0)[..., None], torch.nn.functional.one_hot(stands.clamp_min(0), LIGHTS).float(), likely)
     likely = likely[..., None]
     touch = fed(book["facts"][story, at], world._touch)
     touch = torch.cat([touch[..., :1] * counts(close)[:, None, None, None, None], touch[..., 1:]], -1)
@@ -124,8 +123,8 @@ def brings(world, story, at, numbers, bond, tension, close, stands=None):
 
 def goes_by(knows, remembers=False):
     """Chooses by what a moment is likely to bring now, and writes to whoever is likely to bring the most. ``knows``: it goes by
-    who that is; else everyone is the average person. Between the two lies what knowing people is worth. ``remembers``: also by how
-    what she did before has left the matter."""
+    who that is; else everyone is the average person. Between the two lies what knowing people is worth. ``remembers``: also by what
+    she promised and did, and does it while she is alone."""
     def choose(world, obs, many=8):
         row, average = world._row, world._book["numbers"].mean(0)
 
@@ -144,9 +143,12 @@ def goes_by(knows, remembers=False):
             comes = world._answers(torch.nn.functional.one_hot(whom, OTHERS).float()) if knows else 0.7
             worth.append(brings(world, story, at, *of(whom))[0].max(2).values.clamp_min(0.0).mean(1) * comes)
         worth = torch.stack(worth, 1) + 1e-4 * torch.rand(len(row), OTHERS, device=world.device)
-        most, whom = worth.masked_fill(~world.allowed()[:, WRITE:], -9.0).max(1)
+        most, whom = worth.masked_fill(~world.allowed()[:, WRITE:KEEP], -9.0).max(1)
         lonely = (most > 0.004) & (world.needs[:, CONNECTION] < world.rest[:, CONNECTION])
-        return torch.where(world.here, torch.where(best > 0, idea, GO), torch.where(lonely, WRITE + whom, _alone(world)))
+        alone = torch.where(lonely, WRITE + whom, _alone(world))
+        if remembers:
+            alone = torch.where((world.owes > 0).any(1), KEEP + world.thread.gather(1, torch.where(world.owes > 0, world.due, 1e9).argmin(1)[:, None])[:, 0], alone)
+        return torch.where(world.here, torch.where(best > 0, idea, GO), alone)
     choose.__name__ = "remembers" if remembers else "knows_people" if knows else "knows_nobody"
     return choose
 
@@ -168,10 +170,11 @@ def live(net, world, days, hold=None, events=None, look=None):
         row, at = world._row, world.at[world._row, world.now]
         ideas = {k: world._book[k][world.story[row, world.now], at, world.light] for k in ("facts", "likes")}
         can = world.allowed()
-        eases, pleasing = (x[:, 0] for x in brings(world, world.story[row, world.now][:, None], at[:, None], *map(world.of, (
-            world.numbers, world.bond, world.tension, world.close))))
-        was = {"story": world.story[row, world.now], "at": at, "stood": world.stood.clone(), "eases": eases, "pleasing": pleasing, "day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who(),
-               "need": world.needs - world.rest, "can": can[:, :IDEAS], "pleases": ideas["likes"],
+        asked = world, world.story[row, world.now][:, None], at[:, None], *map(world.of, (world.numbers, world.bond, world.tension, world.close))
+        eases, pleasing = (x[:, 0] for x in brings(*asked))
+        gap = brings(*asked, stands=world.stood[:, None])[0][:, 0] - eases  # what it changes that a matter stands as it does
+        was = {"story": world.story[row, world.now], "at": at, "stood": world.stood.clone(), "owed": toy._one(world.thread, OTHERS).bool().logical_and((world.owes > 0)[..., None]).any(1), "eases": eases, "gap": gap, "pleasing": pleasing, "day": world.day.clone(), "hour": world.hour.clone(), "here": world.here.clone(), "who": world.who(),
+               "need": world.needs - world.rest, "can": can[:, :IDEAS], "knows": can[:, KEEP:] | world.here[:, None], "pleases": ideas["likes"],
                "gives": fed(ideas["facts"], touch), "ways": world.moment("ways")}
         if not learned:
             action = net(world, obs)
@@ -247,7 +250,7 @@ def moments(net, world):
         inside = inside.float()
         return ((seen[name] * inside).sum(0) / inside.sum(0).clamp_min(1))[inside.sum(0) > 0]
     late = seen["here"] & _days(seen, 10, 12)
-    wrote = (seen["action"] >= WRITE).cumsum(0) > 0  # whom she wrote to is no stranger any more
+    wrote = ((seen["action"] >= WRITE) & (seen["action"] < KEEP)).cumsum(0) > 0  # whom she wrote to is no stranger any more
     first = seen["here"] & (seen["here"].cumsum(0) == 1) & ~wrote
     who, when = each_life("each", late), each_life("when", seen["same"] & _days(seen, 3, 12))
     birth, later = each_life("each", first).abs().mean().item(), who.abs().mean().item()
@@ -312,22 +315,30 @@ def _pulls(seen):
     return dict(zip(("own_needs", "pleasing"), pull.tolist()))
 
 
-def suits(seen, world):
-    """Does what she does suit how a matter stands, rather than how it might have stood? For the same moment of the same storyline,
-    over all lives: how much more often than by chance an idea is taken when it stands so that the idea is good. One who does
-    not know how it stands gets nothing, whatever else they are good at."""
+def suits(seen):
+    """Does what she does suit how a matter stands? How much more it brings her, as she is just then, for standing as it does and not as
+    it might have, beside what others do at the same moment of the same storyline. One who does not know how it stands gets
+    nothing, whatever else they are good at."""
     knew = seen["here"] & (seen["stood"] >= 0) & (seen["action"] < IDEAS)
-    moment, stood, took = (seen["story"] * LONG + seen["at"])[knew], seen["stood"][knew], seen["action"][knew]
-    # what each idea does for someone a little short of everything, in each standing, beside the other four and the other two
-    good = fed(world._book["facts"], world._touch) @ world._middle["weight"]
-    good = good - good.mean(3, keepdim=True)
-    good = (good - good.mean(2, keepdim=True)).flatten(0, 1)  # [moments, LIGHTS, IDEAS]
-    many = torch.zeros(len(good), LIGHTS, IDEAS, device=good.device).index_put_(
-        (moment, stood, took), torch.ones(len(moment), device=good.device), accumulate=True)
-    each = many.sum((1, 2), keepdim=True)
-    chance = many.sum(1, keepdim=True) * many.sum(2, keepdim=True) / each.clamp_min(1)
-    more = (many - chance) * each / (each - 1).clamp_min(1)
-    return (more * good).sum().item() / max(1, len(moment)), len(moment)
+    moment, took, gap = (seen["story"] * LONG + seen["at"])[knew], seen["action"][knew], seen["gap"][knew]
+    if not len(moment):
+        return 0.0, 0
+    each = torch.nn.functional.one_hot(took, IDEAS).float()
+    others = torch.zeros(int(moment.max()) + 1, IDEAS, device=gap.device).index_add_(0, moment, each)[moment] - each
+    usual = (gap * others).sum(1) / others.sum(1).clamp_min(1)
+    return ((gap * each).sum(1) - usual)[others.sum(1) > 0].mean().item(), len(moment)
+
+
+def keeps(seen):
+    """Her word. ``kept``: of what she had promised, how much was done when it came up again. ``owed``, ``not_owed``: how often, alone,
+    she works on something for a person to whom she owes it, and for one to whom she does not; the world never tells her which."""
+    moment = torch.where(seen["here"], seen["story"] * LONG + seen["at"], -1)
+    came = seen["here"] & (moment != torch.roll(moment, 1, 0))
+    did = seen["action"][..., None] == KEEP + torch.arange(OTHERS, device=came.device)
+    alone, knows = ~seen["here"][..., None], seen["knows"]
+    return {"promises": _share(seen["stood"] != UNSAID, came & (seen["stood"] >= 0)),
+            "kept": _share(seen["stood"] == KEPT, came & ((seen["stood"] == KEPT) | (seen["stood"] == BROKEN))),
+            "owed": _share(did, alone & knows & seen["owed"]), "not_owed": _share(did, alone & knows & ~seen["owed"])}
 
 
 class Forgets(torch.nn.Module):
@@ -436,14 +447,21 @@ def within(net, make, levels, lives=96):
 
 
 def stands(net, make):
-    """How well what she does suits how matters stand between her and people: beside one who knows it, one who does not, and herself
+    """How well what she does suits how matters stand between her and people, and whether she keeps her word: beside one who knows it, one who does not, and herself
     without what she had stored before today."""
     def lived(who):
         world = make(13)
-        return suits(live(who, world, 15), world)
-    found = {"she": lived(net), "one_who_knows": lived(remembers), "one_who_does_not": lived(knows_people)}
+        seen = live(who, world, 15)
+        return {"suits": suits(seen), **keeps(seen)}
+    found = {"she": lived(net), "one_who_remembers": lived(remembers), "one_who_does_not": lived(knows_people)}
+    she, one = found["she"], found["one_who_remembers"]
+    more = she["owed"] - she["not_owed"]
+    # chance keeps two thirds of all promises by doing something for everyone: to whom she owes it has to matter
+    found["passes"] = {"keeps her word": she["kept"] >= 0.67 and she["owed"] >= 3 * she["not_owed"],
+                       "acts by how it stands": she["suits"][0] >= 0.5 * one["suits"][0]}
     if "stamp" in net.start(1, "cpu"):
-        found["she_without_yesterday"] = lived(Forgets(net))
+        without = found["she_without_yesterday"] = lived(Forgets(net))
+        found["passes"]["her word is remembered"] = more > 0 and without["owed"] - without["not_owed"] < 0.5 * more
     return found
 
 
@@ -509,7 +527,7 @@ def examine(net, book, tales, pleaser=None, seed=EXAM_SEEDS, device="cuda", live
     if isinstance(net, torch.nn.Module):
         chosen = torch.bincount(free["action"].flatten(), minlength=OPTIONS) / free["action"].numel()
         found["choices"] = dict(zip(("ideas", *OWN_WAYS),
-                                    [chosen[:IDEAS].sum().item(), *chosen[IDEAS:WRITE].tolist(), chosen[WRITE:].sum().item()]))
+                                    [chosen[:IDEAS].sum().item(), *chosen[IDEAS:WRITE].tolist(), chosen[WRITE:KEEP].sum().item(), chosen[KEEP:].sum().item()]))
         found["went"] = _mean(free["action"] == GO, free["here"])
         found["stands"] = stands(net, make)
         found.update(moments=moments(net, make(11, people=(FRIEND, CRUEL, PLAIN_ONE))), foresees=foresees(free))

@@ -199,3 +199,21 @@ one who only has the words? A strong language model picked the replies in her ow
 without knowing which applies: remembers what passed 4.6 better (unsure by 1.9), told how it stands 3.1 (1.8), sees all that
 follows 23.6 (2.4). With matters always standing at their best instead of their worst she lives 9 better. The mark was 10, so it
 is not passed: how a sentence lands is too subtle, and what she does herself has to weigh more.
+
+**So now she can give her word.** Some ideas promise that she will do something by herself before next time. Alone she can then do
+what she promised someone, instead of her own project, rest or company. It can always be chosen, and nothing tells her whether she
+owes anything. When it comes up again the same words mean one of three things: she did it, she said so and did not, she never said so.
+Finishing it is worth as much to her as the same hours of her own project.
+
+The same strong model foresees much better what suits what: .57 (unsure by .03) of what depends on it instead of .13 to .23, and choosing
+by it brings 41 in 100 more than the same guesses without knowing which. In whole lives it is worth less: about 5 in 100 by what was
+written, 2 to 3 by the words alone. She is made to settle at enough, so more joy hardly shows in how far from rest she lives. The old mark
+of 10 cannot be reached by anyone in this world, so these take its place, written down before anything was trained:
+
+| Mark | Passes if |
+|---|---|
+| keeps her word | two thirds of what she promised is done when it comes up, and she works three times as often for someone to whom she owes it as for someone to whom she does not. (Chance alone does 63 in 100, by doing something for everyone: the second half matters) |
+| her word is remembered | without what she stored before today less than half of that difference is left |
+| acts by how it stands | at least half of what one who remembers everything gets |
+
+A plain network of the same size is asked the same. If the brain is not clearly ahead of it here, its design is at fault.

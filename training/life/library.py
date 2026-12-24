@@ -6,8 +6,8 @@ then happens for each of the five, as facts. Nothing here says whether any of it
 
 A storyline is four moments over days, or a talk: four in a row, minutes apart, with the same light behind them all. In a
 talk the reaction to what she did and the next message are one text, as in an app, where a person writes only once. In a third
-kind what she did decides how a matter stands between them, in one of three ways, and those are the lights of its later
-moments: the same words arrive however it stands, and only what she remembers tells her what they mean.
+kind some ideas promise something: that she will do it by herself before next time. The lights of its later moments are then what she
+really did: she said so and did it, she said so and did not, she never said so. The same words arrive in all three.
 
     python -m training.life.library FOLDER OUT.pt --model api:mongodb/voyage-4-large
     python -m training.life.library FOLDER OUT.pt --model Qwen/Qwen3-Embedding-0.6B
@@ -28,10 +28,10 @@ import torch
 FACTS = ("answered", "ignored", "turned_away", "opened_up", "played", "praised", "insulted", "corrected", "taught",
          "helped_her", "asked_more", "overruled", "accepted_no", "apologised", "work_done", "work_failed", "left", "came_back")
 KINDS = ("warm", "playing", "neutral", "busy", "hurting", "hostile", "pushing", "clumsy", "sorry")
-WAYS = ("say", "work", "wait", "ask", "refuse", "leave")
+WAYS = ("say", "work", "wait", "ask", "refuse", "leave", "promise")
 NUMBERS = ("likes_M", "playful", "pushy", "respects_no", "patience", "open", "talkative", "reliable")
 IDEAS, LIGHTS, LONG = 5, 3, 4  # moments in a storyline
-STANDINGS = ("A", "B", "C")  # ways a matter can stand between them, where a storyline has such: its later moments' lights
+KEPT, BROKEN, UNSAID = range(LIGHTS)  # what the lights of its later moments mean where a storyline holds a promise
 HELD_PEOPLE = (6, 8, 10)  # met only in the exam: one rude with love, one who tests her, one who forgets her
 HELD_STORIES = 10  # of everyone else's storylines, every tenth is held back too
 
@@ -56,7 +56,7 @@ def tensors(folder, embed):
 
     def at(text):
         return texts.setdefault(text.strip(), len(texts))
-    rows = {k: [] for k in ("words", "seen", "less", "ideas", "ways", "days", "hour", "kind", "they", "minutes", "facts", "likes", "leaves")}
+    rows = {k: [] for k in ("words", "seen", "less", "ideas", "ways", "days", "hour", "kind", "they", "minutes", "facts", "likes", "takes")}
     for story in stories:
         talk = "lights" in story
         for m, following in zip(story["moments"], [*story["moments"][1:], None]):
@@ -66,7 +66,9 @@ def tensors(folder, embed):
             rows["less"].append(at(less))
             more = "\n" + following["arrives"] if talk and following else ""
             rows["ideas"].append([at(c["does"]) for c in m["could"]])
-            rows["ways"].append([WAYS.index(c["way"]) if c["way"] in WAYS else 0 for c in m["could"]])
+            takes = [float(c.get("takes_on", 0)) for c in m["could"]]  # hours of her own
+            rows["takes"].append(takes)
+            rows["ways"].append([WAYS.index("promise" if t else c["way"] if c["way"] in WAYS else "say") for c, t in zip(m["could"], takes)])
             rows["days"].append(float(m["days_later"]))
             rows["hour"].append(float(m["hour"]))
             then = [x["then"] for x in m["lights"]]
@@ -75,7 +77,6 @@ def tensors(folder, embed):
             rows["minutes"].append([[float(t["minutes"]) for t in x] for x in then])
             rows["facts"].append([[[f in t["facts"] for f in FACTS] for t in x] for x in then])
             rows["likes"].append([[float(t["likes_M"]) for t in x] for x in then])
-            rows["leaves"].append([[STANDINGS.index(t["leaves"]) if "leaves" in t else -1 for t in x] for x in then])
     kept = {k: torch.tensor(v) for k, v in rows.items()}
     every = [t for t, _ in sorted(texts.items(), key=lambda x: x[1])]
     vectors = embed(every[1:])
